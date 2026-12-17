@@ -1023,13 +1023,13 @@ function HubAgentRow({
   );
 }
 
-function HubAgents() {
+function useHubNavigation() {
   const store = useStore();
   const navigating = useRef(false);
   // A normal link click could unload this node before a sent (or queued)
   // reorder reaches the Hub. Modifier-clicks open another tab and do not
   // tear down this one, so leave their normal browser behavior untouched.
-  const onNavigate = (event: MouseEvent) => {
+  return (event: MouseEvent) => {
     if (
       event.defaultPrevented ||
       event.button !== 0 ||
@@ -1047,6 +1047,10 @@ function HubAgents() {
     const href = (event.currentTarget as HTMLAnchorElement).href;
     void store.waitForHubAgentOrder().then(() => window.location.assign(href));
   };
+}
+
+function HubAgents({ onNavigate }: { onNavigate: (event: MouseEvent) => void }) {
+  const store = useStore();
   const agents = store.hubAgents.value;
   const { list, reordering, announcement, controls } = useReorderableList(
     agents.map((agent) => agent.id),
@@ -1094,17 +1098,6 @@ function HubAgents() {
               />
             ))}
           </nav>
-          {store.config.hub?.url && (
-            <a
-              class="back-to-hub-link"
-              id="backToHubLink"
-              href={store.config.hub.url}
-              onClick={onNavigate}
-            >
-              <Icon class="sidebar-action-icon" name="arrow-left" />
-              <span>Back to Hub</span>
-            </a>
-          )}
           <div class="visually-hidden" role="status" aria-live="polite">
             {announcement}
           </div>
@@ -1236,7 +1229,23 @@ export function Sidebar() {
     ...store.projects.value.flatMap((project) => project.sessions || []),
   ].filter(isSidebarSessionVisible);
   const results = store.searchResults.value;
+  const onHubNavigate = useHubNavigation();
   const brand = store.config.title.trim() || displayName(store.config.agentName);
+  const brandText = <span id="sidebarBrandText">{brand}</span>;
+  const hubLink = store.config.hub?.url ? (
+    <a
+      class={mobile ? 'icon-btn' : 'brand hub-brand-link'}
+      id="backToHubLink"
+      aria-describedby={mobile ? undefined : 'sidebarBrandText'}
+      href={store.config.hub.url}
+      aria-label="Back to Hub"
+      title="Back to Hub"
+      onClick={onHubNavigate}
+    >
+      <Icon name="hub" />
+      {!mobile && brandText}
+    </a>
+  ) : null;
   const sidebarView = projectsEnabled ? store.sidebarView.value : 'recent';
   const visibleForView = projectsEnabled && sidebarView === 'recent' ? recent : sidebarSessions;
   const pinnedIDs = new Set<string>();
@@ -1328,22 +1337,24 @@ export function Sidebar() {
         </div>
         <div class="sidebar-panel">
           <div class="sidebar-header">
-            <button
-              class="icon-btn"
-              id="sidebarPanelToggleBtn"
-              type="button"
-              aria-label="Collapse sidebar"
-              aria-expanded={!collapsed}
-              onClick={() => {
-                store.sidebarCollapsed.value = true;
-                store.storage.setItem(store.keys.sidebarCollapsed, '1');
-              }}
-            >
-              <Icon name="panel" />
-            </button>
-            <div class="brand">
-              <span id="sidebarBrandText">{brand}</span>
-            </div>
+            {mobile && hubLink ? (
+              hubLink
+            ) : (
+              <button
+                class="icon-btn"
+                id="sidebarPanelToggleBtn"
+                type="button"
+                aria-label="Collapse sidebar"
+                aria-expanded={!collapsed}
+                onClick={() => {
+                  store.sidebarCollapsed.value = true;
+                  store.storage.setItem(store.keys.sidebarCollapsed, '1');
+                }}
+              >
+                <Icon name="panel" />
+              </button>
+            )}
+            {!mobile && hubLink ? hubLink : <div class="brand">{brandText}</div>}
             <div class="sidebar-header-actions">
               <button
                 class="icon-btn"
@@ -1405,7 +1416,7 @@ export function Sidebar() {
                   <span>Widgets</span>
                 </button>
               )}
-              {store.hubAgents.value.length > 0 && <HubAgents />}
+              {store.hubAgents.value.length > 0 && <HubAgents onNavigate={onHubNavigate} />}
             </div>
             <AuthorFilter />
             <div
