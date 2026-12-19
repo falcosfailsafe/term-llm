@@ -96,6 +96,7 @@ func isBlankOrANSI(s string) bool {
 // Designed to be embedded in larger models (ask, chat) for consistent tool tracking.
 type ToolTracker struct {
 	Segments        []Segment
+	agentLabels     map[string]string // effective child labels from continue_agent receipts
 	WavePos         int
 	WavePaused      bool
 	LastActivity    time.Time
@@ -215,13 +216,14 @@ func (t *ToolTracker) HandleToolStart(callID, toolName, toolInfo string, toolArg
 		t.expandHintShown = true
 	}
 	seg := Segment{
-		Type:           SegmentTool,
-		ToolCallID:     callID,
-		ToolName:       toolName,
-		ToolInfo:       toolInfo,
-		ToolArgs:       toolArgs,
-		ToolStatus:     ToolPending,
-		ToolExpandHint: showExpandHint,
+		Type:            SegmentTool,
+		ToolCallID:      callID,
+		ToolName:        toolName,
+		ToolInfo:        toolInfo,
+		ToolArgs:        toolArgs,
+		ToolStatus:      ToolPending,
+		AgentTargetInfo: t.agentTargetInfo(toolName, toolArgs),
+		ToolExpandHint:  showExpandHint,
 	}
 	if event, ok := t.pendingGuardian[callID]; ok {
 		seg.Guardian = &event

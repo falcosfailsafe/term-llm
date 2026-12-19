@@ -34,6 +34,8 @@ import { copyText } from '../platform/clipboard';
 import { rebaseHubAssetURL } from '../app/config';
 import type { MarkdownMediaResolver } from '../domain/markdown';
 import { responseActivity } from '../domain/activity';
+import { subagentTargets, subagentTitles, type SubagentTarget } from '../domain/subagent-targets';
+import { SubagentIdentity, SubagentLink, SubagentTargetLinks } from './SubagentLinks';
 import type { AppStore } from '../stores/app-store';
 import {
   TRANSCRIPT_SCROLL_TO_DURABLE_EVENT,
@@ -415,63 +417,58 @@ function SubagentQuietPeriod({
   );
 }
 
+function subagentChildTargets(store: AppStore, tool: ToolCall): SubagentTarget[] {
+  return subagentTargets(tool, store.childSessionStore.children.value, store.activeSessionId.value);
+}
+
 function subagentChildSessionIds(store: AppStore, tool: ToolCall): string[] {
+  return subagentChildTargets(store, tool)
+    .map((target) => target.sessionId)
+    .filter(Boolean);
+}
+
+/** Spawn titles told apart across one group, keyed by call ID. */
+function groupSpawnTitles(store: AppStore, tools: ToolCall[]): Map<string, string> {
+  const spawns = tools.flatMap((tool) => {
+    const target =
+      tool.name.toLowerCase() === 'spawn_agent' && subagentChildTargets(store, tool)[0];
+    return target ? [{ id: tool.id, target }] : [];
+  });
+  const titles = subagentTitles(spawns.map((spawn) => spawn.target));
+  return new Map(spawns.map((spawn, index) => [spawn.id, titles[index]]));
+}
+
+/** Header text for lifecycle calls: assignments, never handles or IDs. */
+function lifecycleToolSummary(store: AppStore, tool: ToolCall): string | undefined {
   const name = tool.name.toLowerCase();
-  if (name === 'spawn_agent') {
-    const id =
-      String(tool.subagent?.childSessionId || '') ||
-      String(
-        store.childSessionStore.children.value.find(
-          (child) =>
-            child.parent_session_id === store.activeSessionId.value &&
-            child.parent_spawn_call_id === tool.id,
-        )?.session_id || '',
-      );
-    return id ? [id] : [];
-  }
-  if (name !== 'wait_agent' && name !== 'continue_agent') return [];
-  if (tool.agentSessionIds?.length) return tool.agentSessionIds;
+  if (!['spawn_agent', 'wait_agent', 'continue_agent', 'cancel_agent'].includes(name))
+    return undefined;
+  const titles = subagentTitles(subagentChildTargets(store, tool));
+  if (name === 'wait_agent') return '';
+  return titles.join(', ');
+}
+
+function agentWaitCount(tool: ToolCall, targets: SubagentTarget[]): number {
   try {
-    // Streaming tool results carry JSON; durable history exposes only the
-    // server-validated agent_session_ids rather than the full agent output.
-    const result: unknown = JSON.parse(tool.result || 'null');
-    const entries = name === 'wait_agent' && Array.isArray(result) ? result : [result];
-    const ids = entries.flatMap((entry) => {
-      if (!entry || typeof entry !== 'object') return [];
-      const item = entry as Record<string, unknown>;
-      const id = item.session_id || item.agent_id;
-      return typeof id === 'string' && id ? [id] : [];
-    });
-    if (ids.length) return [...new Set(ids)].slice(0, 8);
+    const ids: unknown = JSON.parse(tool.arguments || '{}')?.agent_ids;
+    if (Array.isArray(ids)) return Math.max(ids.length, targets.length);
   } catch {
-    // A not-found or failed control result may be plain text.
+    // Streaming or malformed arguments: count the children already resolved.
   }
-  try {
-    const args: unknown = JSON.parse(tool.arguments || 'null');
-    if (args && typeof args === 'object') {
-      const input = args as Record<string, unknown>;
-      const agentIds = name === 'wait_agent' ? input.agent_ids : [input.agent_id];
-      if (Array.isArray(agentIds)) {
-        const children = store.childSessionStore.children.value;
-        return [
-          ...new Set(
-            agentIds.filter(
-              (id): id is string =>
-                typeof id === 'string' &&
-                children.some(
-                  (child) =>
-                    child.parent_session_id === store.activeSessionId.value &&
-                    child.session_id === id,
-                ),
-            ),
-          ),
-        ].slice(0, 8);
-      }
-    }
-  } catch {
-    // Malformed arguments cannot establish child provenance.
-  }
-  return [];
+  return targets.length;
+}
+
+function agentWaitAction(tool: ToolCall, count: number): string {
+  if (!count) return '';
+  const action =
+    tool.status === 'running'
+      ? 'Waiting for'
+      : tool.status === 'cancelled'
+        ? 'Stopped waiting for'
+        : tool.status === 'error' || tool.resultStatus === 'error'
+          ? 'Failed to wait for'
+          : 'Waited for';
+  return `${action} ${count} ${count === 1 ? 'subagent' : 'subagents'}`;
 }
 
 function subagentActivity(tool: ToolCall): string {
@@ -494,10 +491,13 @@ function SubagentProgressLine({
   tool,
   labelled = false,
   tickElapsed = true,
+  spawnTitle,
 }: {
   tool: ToolCall;
   labelled?: boolean;
   tickElapsed?: boolean;
+  /** Group-disambiguated spawn title; a scalar so memoized rows stay stable. */
+  spawnTitle?: string;
 }) {
   const store = useStore();
   const name = tool.name.toLowerCase();
@@ -507,10 +507,15 @@ function SubagentProgressLine({
       <div class="tool-progress">queued as detached job</div>
     ) : null;
   }
-  if (!['spawn_agent', 'wait_agent', 'continue_agent', 'wait_for_jobs'].includes(name)) return null;
+  if (
+    !['spawn_agent', 'wait_agent', 'continue_agent', 'cancel_agent', 'wait_for_jobs'].includes(name)
+  )
+    return null;
   // Result metadata only arrives after completion. While a spawn is running,
   // join its call ID to child provenance instead.
-  const childSessionIds = subagentChildSessionIds(store, tool);
+  const targets = subagentChildTargets(store, tool);
+  const open = (childSessionId: string) =>
+    void store.resolveAndSelectSession(childSessionId, false, { prepend: false });
   const parts: string[] = [];
   const activity = subagentActivity(tool);
   if (name === 'wait_for_jobs') {
@@ -546,35 +551,57 @@ function SubagentProgressLine({
   const running =
     tool.status === 'running' &&
     (!progress || !['completed', 'failed', 'cancelled'].includes(progress.state));
-  return parts.length || childSessionIds.length ? (
-    <div class="tool-progress">
-      {labelled && (
+  const quiet = (
+    <SubagentQuietPeriod
+      lastActivityAt={progress?.lastActivityAt}
+      running={running}
+      active={tickElapsed}
+      interrupted={store.runLivenessUnknown.value}
+    />
+  );
+  if (name === 'spawn_agent') {
+    // Assignment first, then the real template, model and progress.
+    const target = targets[0];
+    const title = spawnTitle || subagentTitles(targets)[0] || 'Subagent';
+    const meta = [target?.agentName, target?.model, ...parts].filter(Boolean);
+    return (
+      <div class="tool-progress subagent-row">
+        <div class="subagent-row-copy">
+          {labelled && <strong class="subagent-row-title">{title}</strong>}
+          <div class="subagent-row-meta">
+            {meta.join(' · ')}
+            {quiet}
+          </div>
+        </div>
+        {labelled && tool.startedAt && (
+          <span>
+            <ElapsedDuration
+              startedAt={tool.startedAt}
+              durationMs={tool.durationMs}
+              running={running}
+              active={tickElapsed}
+            />
+          </span>
+        )}
+        {target?.sessionId && (
+          <SubagentLink title={title} sessionId={target.sessionId} onOpen={open} iconOnly />
+        )}
+      </div>
+    );
+  }
+  const action = name === 'wait_agent' ? agentWaitAction(tool, agentWaitCount(tool, targets)) : '';
+  return parts.length || action || targets.length ? (
+    <div class="tool-progress subagent-targets">
+      {(action || labelled) && (
         <strong>
-          {name}
-          {tool.status === 'running' ? ' · running' : ''}:{' '}
+          {action || name}
+          {!action && tool.status === 'running' ? ' · running' : ''}
+          {parts.length ? ': ' : ''}
         </strong>
       )}
       {parts.join(' · ')}
-      <SubagentQuietPeriod
-        lastActivityAt={progress?.lastActivityAt}
-        running={running}
-        active={tickElapsed}
-        interrupted={store.runLivenessUnknown.value}
-      />
-      {childSessionIds.map((childSessionId, index) => (
-        <span key={childSessionId}>
-          {(parts.length > 0 || index > 0) && ' · '}
-          <button
-            class="text-action"
-            type="button"
-            onClick={() =>
-              void store.resolveAndSelectSession(childSessionId, false, { prepend: false })
-            }
-          >
-            {childSessionIds.length > 1 ? `Open subagent ${index + 1}` : 'Open subagent'}
-          </button>
-        </span>
-      ))}
+      {quiet}
+      <SubagentTargetLinks targets={targets} onOpen={open} />
     </div>
   ) : null;
 }
@@ -585,8 +612,10 @@ const Tool = memo(function Tool({
   onToggle,
   tickElapsed = true,
   resolveMedia,
+  spawnTitle,
 }: {
   tool: ToolCall;
+  spawnTitle?: string;
   expanded?: boolean;
   onToggle?: () => void;
   tickElapsed?: boolean;
@@ -600,7 +629,7 @@ const Tool = memo(function Tool({
   const detailsEpoch = store.thinking.detailsEpoch.value;
   useEffect(() => setLocalExpanded(store.thinking.detailsExpanded.peek()), [store, detailsEpoch]);
   const expanded = controlledExpanded ?? localExpanded;
-  const summary = codeMode ? '' : toolSummary(tool);
+  const summary = codeMode ? '' : (lifecycleToolSummary(store, tool) ?? toolSummary(tool));
   const failureReason = failed
     ? String(displayTool.result || tool.subagent?.error || '').trim()
     : '';
@@ -686,7 +715,7 @@ const Tool = memo(function Tool({
             {status}
           </span>
         </button>
-        <SubagentProgressLine tool={tool} tickElapsed={tickElapsed} />
+        <SubagentProgressLine tool={tool} tickElapsed={tickElapsed} spawnTitle={spawnTitle} />
         {!outputInDetails && <OrderedToolOutput tool={tool} />}
         {expanded && (
           <div class="tool-details open">
@@ -709,6 +738,7 @@ const Tool = memo(function Tool({
                   />
                 ) : null;
               })}
+            <SubagentIdentity targets={subagentChildTargets(store, tool)} />
             <AskUserAnswer answer={tool.askUserAnswer || ''} />
             {tool.guardianReviews?.map((review, index) => {
               const outcome = String(review.outcome || 'notice').toLowerCase();
@@ -790,12 +820,13 @@ function ToolGroup({
   const stopped = !running && visible.some((tool) => tool.status === 'cancelled');
   const runningTools = visible.filter((tool) => tool.status === 'running');
   // Delegation progress must remain visible when the ordinary tool group is collapsed.
+  const spawnTitles = groupSpawnTitles(store, visible);
   const delegations = visible.filter((tool) => {
     const name = tool.name.toLowerCase();
     return (
       tool.subagentProgress ||
       name === 'wait_for_jobs' ||
-      (['spawn_agent', 'wait_agent', 'continue_agent'].includes(name) &&
+      (['spawn_agent', 'wait_agent', 'continue_agent', 'cancel_agent'].includes(name) &&
         (tool.status === 'running' || subagentChildSessionIds(store, tool).length > 0))
     );
   });
@@ -848,7 +879,14 @@ function ToolGroup({
         </span>
       </button>
       {!expanded &&
-        previews.map((tool) => <SubagentProgressLine key={tool.id} tool={tool} labelled />)}
+        previews.map((tool) => (
+          <SubagentProgressLine
+            key={tool.id}
+            tool={tool}
+            labelled
+            spawnTitle={spawnTitles.get(tool.id)}
+          />
+        ))}
       {!expanded && hiddenPreviews.length > 0 && (
         <div class="tool-progress">
           <button class="text-action" type="button" onClick={toggle}>
@@ -866,7 +904,12 @@ function ToolGroup({
                 <Icon class="glyph-icon" name={toolIcon(tool.name)} />
               </span>
               <div class="tool-group-entry-body">
-                <Tool tool={tool} tickElapsed={expanded} resolveMedia={resolveMedia} />
+                <Tool
+                  tool={tool}
+                  spawnTitle={spawnTitles.get(tool.id)}
+                  tickElapsed={expanded}
+                  resolveMedia={resolveMedia}
+                />
               </div>
             </div>
           ))}

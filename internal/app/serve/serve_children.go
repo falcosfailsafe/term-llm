@@ -156,6 +156,7 @@ func (s *serveServer) projectSessionChildren(ctx context.Context, parentID strin
 	if err != nil {
 		return childProjection{}, fmt.Errorf("list child sessions: %w", err)
 	}
+	assignments := sessionactivity.ChildAssignments(ctx, s.store, parentID)
 	sort.SliceStable(children, func(i, j int) bool {
 		if children[i].UpdatedAt.Equal(children[j].UpdatedAt) {
 			return children[i].ID < children[j].ID
@@ -187,6 +188,7 @@ func (s *serveServer) projectSessionChildren(ctx context.Context, parentID strin
 		}
 		item.CostUSD, item.CostPartial = aggregateCost(child.Model, item.WebSessionMetrics)
 		terminal := child.Status == session.StatusComplete || child.Status == session.StatusError || child.Status == session.StatusInterrupted
+		item.Label, item.Handle = assignments[child.ID].Label, assignments[child.ID].Handle
 		if spawn, ok := spawnProvenance[child.ID]; ok {
 			item.ParentSpawnItemID = spawn.ItemID
 			item.ParentSpawnCallID = spawn.CallID

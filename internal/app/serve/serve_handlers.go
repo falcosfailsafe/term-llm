@@ -18,7 +18,6 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -31,6 +30,7 @@ import (
 	"github.com/term-llm/term-llm/internal/app/serve/browserauth"
 	"github.com/term-llm/term-llm/internal/app/serve/modelcatalog"
 	"github.com/term-llm/term-llm/internal/app/serve/servepath"
+	"github.com/term-llm/term-llm/internal/app/serve/sessionactivity"
 	"github.com/term-llm/term-llm/internal/app/serve/uiasset"
 	"github.com/term-llm/term-llm/internal/app/serve/wire"
 	"github.com/term-llm/term-llm/internal/app/uploads"
@@ -1653,7 +1653,7 @@ func (s *serveServer) appendSessionMessageToolResult(entry *sessionMessageEntry,
 	if isSpawnAgentResult {
 		spawnResult, spawnToolCalls = s.sessionMessageSpawnResult(index.parentSessionID, result)
 	}
-	agentIDs := s.agentResultSessionIDs(index.parentSessionID, result.Name, result.Content)
+	agentIDs, agentTargets := sessionactivity.ResultTargets(result.Name, result.Content, func(id string) string { return s.validatedSpawnChildID(index.parentSessionID, id) })
 	includeResult := tools.IsCodeModeTool(result.Name) || result.IsError || core.ToolResultHasDisplayMedia(result) || len(result.GuardianReviews) > 0 || isPlanResult || isAskUserResult || spawnResult != nil || len(agentIDs) > 0
 	if !includeResult {
 		return
@@ -1674,6 +1674,7 @@ func (s *serveServer) appendSessionMessageToolResult(entry *sessionMessageEntry,
 		SpawnAgent:          spawnResult,
 		SpawnAgentToolCalls: spawnToolCalls,
 		AgentSessionIDs:     agentIDs,
+		AgentTargets:        agentTargets,
 	}
 	if isAskUserResult {
 		pe.AskUserSummary = askUserResultSummary(result.Content)
@@ -1683,45 +1684,6 @@ func (s *serveServer) appendSessionMessageToolResult(entry *sessionMessageEntry,
 	}
 	entry.Parts = append(entry.Parts, pe)
 }
-func (s *serveServer) agentResultSessionIDs(parentSessionID, name, content string) []string {
-	if name != tools.WaitAgentToolName && name != tools.ContinueAgentToolName {
-		return nil
-	}
-	var results []struct {
-		AgentID   string `json:"agent_id"`
-		SessionID string `json:"session_id"`
-	}
-	if name == tools.WaitAgentToolName {
-		if json.Unmarshal([]byte(content), &results) != nil {
-			return nil
-		}
-	} else {
-		var result struct {
-			AgentID   string `json:"agent_id"`
-			SessionID string `json:"session_id"`
-		}
-		if json.Unmarshal([]byte(content), &result) != nil {
-			return nil
-		}
-		results = append(results, result)
-	}
-	ids := make([]string, 0, min(len(results), 8))
-	for _, result := range results {
-		id := strings.TrimSpace(result.SessionID)
-		if id == "" {
-			id = strings.TrimSpace(result.AgentID)
-		}
-		id = s.validatedSpawnChildID(parentSessionID, id)
-		if id != "" && !slices.Contains(ids, id) {
-			ids = append(ids, id)
-			if len(ids) == 8 {
-				break
-			}
-		}
-	}
-	return ids
-}
-
 func (s *serveServer) sessionMessageSpawnResult(parentSessionID string, result *core.ToolResult) (*tools.SpawnAgentResult, *int) {
 	var spawnResult *tools.SpawnAgentResult
 	var spawnToolCalls *int

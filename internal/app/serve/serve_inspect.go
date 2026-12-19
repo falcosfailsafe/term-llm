@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/term-llm/term-llm/internal/app/serve/sessionactivity"
 	"github.com/term-llm/term-llm/internal/inspect"
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/llm/engine"
@@ -102,7 +103,8 @@ func (s *serveServer) loadInspectDocument(w http.ResponseWriter, r *http.Request
 			}
 			return nil
 		}
-		return s.agentResultSessionIDs(sessionID, name, content)
+		ids, _ := sessionactivity.ResultTargets(name, content, func(id string) string { return s.validatedSpawnChildID(sessionID, id) })
+		return ids
 	}
 	return inspect.Project(messages, opts), true
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/term-llm/term-llm/internal/app/runtime"
 	bootstrap "github.com/term-llm/term-llm/internal/app/runtime/bootstrap"
 	oncomplete "github.com/term-llm/term-llm/internal/app/runtime/oncomplete"
+	"github.com/term-llm/term-llm/internal/app/serve/childlifecycle"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/llm/engine"
@@ -53,6 +54,7 @@ type SpawnAgentRunner struct {
 	warnFunc          func(format string, args ...any)
 	enginesMu         sync.Mutex
 	engines           map[string]*engine.Engine
+	steerAcks         childlifecycle.SteerAcks
 	lifecycle         *tools.SpawnAgentTool
 	runMu             sync.Mutex
 	draining          bool
@@ -544,7 +546,7 @@ func (r *SpawnAgentRunner) runChildInternal(ctx context.Context, request runpkg.
 	if callback != nil {
 		sinkCallback = func(runID string, event tools.SubagentEvent) { callback(runID, event) }
 	}
-	sink := &spawnRunSink{callID: request.RunID, cb: sinkCallback, provider: providerName, model: modelName}
+	sink := &spawnRunSink{callID: request.RunID, cb: sinkCallback, provider: providerName, model: modelName, observeSteering: func(event core.Event) { r.steerAcks.Observe(childSessionID, event) }}
 	sink.Start()
 	defer sink.Done()
 
@@ -645,6 +647,7 @@ func (r *SpawnAgentRunner) prepareLifecycleChildRequest(ctx context.Context, req
 			r.enginesMu.Lock()
 			delete(r.engines, childSessionID)
 			r.enginesMu.Unlock()
+			r.steerAcks.Discard(childSessionID)
 		}
 	}
 
@@ -676,7 +679,8 @@ type spawnRunSink struct {
 	model    string
 	// handle is the host's view of this run. It is assigned once before the
 	// engine starts and read-only thereafter.
-	handle childRunSession
+	handle          childRunSession
+	observeSteering func(core.Event) // acknowledges committed steering
 
 	mu             sync.Mutex
 	output         runtime.RunnerOutput
@@ -796,6 +800,9 @@ func (s *spawnRunSink) Event(event core.Event) {
 		return
 	}
 	s.Start()
+	if s.observeSteering != nil {
+		s.observeSteering(event)
+	}
 	s.mu.Lock()
 	s.output.Event(event)
 	var pending []tools.SubagentEvent

@@ -18,6 +18,7 @@ import (
 	"github.com/term-llm/term-llm/internal/restart"
 	"github.com/term-llm/term-llm/internal/runtimeoutput"
 	"github.com/term-llm/term-llm/internal/session"
+	"github.com/term-llm/term-llm/internal/tools/agentpolicy"
 	"github.com/term-llm/term-llm/internal/tools/agentrun"
 	"github.com/term-llm/term-llm/internal/tools/agentwait"
 	"github.com/term-llm/term-llm/internal/tools/spawnmodel"
@@ -62,6 +63,7 @@ type agentEntry struct {
 	wake                func(string)
 	manager             *agentManager
 	terminalUnsaved     bool
+	label               agentpolicy.LabelSync // pending label write; guarded separately
 }
 
 type agentManager struct {
@@ -80,6 +82,7 @@ var processAgentEntries sync.Map // agent_id -> *agentEntry, across host-owned t
 var processAgentAdmission sync.Mutex
 
 var errAgentCancelled = errors.New("agent cancelled by user")
+var errAgentNotFound = errors.New("agent not found")
 
 // AgentCancelled reports cancellation propagated by cancel_agent, not host exit.
 func AgentCancelled(ctx context.Context) bool {
@@ -103,7 +106,8 @@ func (m *agentManager) save(record session.AgentRun) bool {
 	return true
 }
 
-func (m *agentManager) start(ctx context.Context, name, prompt, requestedModel, callID string, cb SubagentEventCallback, external SubagentEventCallback, runner SpawnAgentRunner, depth int, resume bool, instructions string, existing session.AgentRun) (*agentEntry, error) {
+// start launches a generation; a non-nil label replaces existing's assignment.
+func (m *agentManager) start(ctx context.Context, name, prompt, requestedModel, callID string, cb SubagentEventCallback, external SubagentEventCallback, runner SpawnAgentRunner, depth int, resume bool, instructions string, existing session.AgentRun, label *string) (*agentEntry, error) {
 	id := existing.ID
 	if id == "" {
 		id = session.NewID()
@@ -122,7 +126,10 @@ func (m *agentManager) start(ctx context.Context, name, prompt, requestedModel, 
 	}
 	now := time.Now()
 	grant := resolveAgentTurnGrant(runner, name)
-	record := session.AgentRun{ID: id, ParentSessionID: parent, AgentName: name, Label: existing.Label, Prompt: prompt, Model: cmp.Or(requestedModel, existing.Model), BaseDir: existing.BaseDir, RunGeneration: existing.RunGeneration + 1, NotifyWhenDone: existing.NotifyWhenDone, NotifyOrigin: existing.NotifyOrigin, Status: "queued", TurnsGranted: grant, OwnerInstanceID: m.owner, UpdatedAt: now}
+	record := session.AgentRun{ID: id, ParentSessionID: parent, AgentName: name, Label: existing.Label, Handle: existing.Handle, Prompt: prompt, Model: cmp.Or(requestedModel, existing.Model), BaseDir: existing.BaseDir, RunGeneration: existing.RunGeneration + 1, NotifyWhenDone: existing.NotifyWhenDone, NotifyOrigin: existing.NotifyOrigin, Status: "queued", TurnsGranted: grant, OwnerInstanceID: m.owner, UpdatedAt: now}
+	if label != nil {
+		record.Label = *label
+	}
 	origin, _ := QueueAgentOriginFromContext(ctx)
 	if parent != "" && origin.SessionID == parent {
 		record.ParentResponseID = origin.ResponseID
@@ -205,7 +212,7 @@ func (m *agentManager) start(ctx context.Context, name, prompt, requestedModel, 
 	m.agents[id] = e
 	processAgentEntries.Store(id, e)
 	m.mu.Unlock()
-	m.save(record)
+	m.saveLaunch(e, record, existing.ID == "")
 	go func() {
 		defer releaseReload()
 		m.run(detached, e, runner, depth, requestedModel, resume, instructions)
@@ -251,8 +258,7 @@ func (m *agentManager) run(ctx context.Context, e *agentEntry, runner SpawnAgent
 	e.record.Status = "running"
 	e.record.Started = true
 	e.record.UpdatedAt = time.Now()
-	record := e.record
-	record.Media = append([]core.MediaArtifact(nil), e.media...)
+	record := e.snapshotLocked()
 	m.mu.Unlock()
 	m.save(record)
 	cb := func(eventCallID string, event SubagentEvent) {
@@ -272,8 +278,7 @@ func (m *agentManager) run(ctx context.Context, e *agentEntry, runner SpawnAgent
 		if attachment != nil && attachment.callback != nil {
 			attachment.inFlight.Add(1)
 		}
-		record := e.record
-		record.Media = append([]core.MediaArtifact(nil), e.media...)
+		record := e.snapshotLocked()
 		m.mu.Unlock()
 		if attachment != nil && attachment.callback != nil {
 			func() {
@@ -317,9 +322,10 @@ func (m *agentManager) finish(e *agentEntry, result SpawnAgentRunResult, err err
 		// than making a transient admission failure terminal.
 		e.record = *e.prior
 		e.record.RunGeneration++ // rollback admission on the new durable generation
+		e.label.MarkDirty()      // the launch already wrote this generation's label
 		record := e.record
 		m.mu.Unlock()
-		saved := m.save(record)
+		saved := m.save(record) && m.flushLabel(e)
 		m.mu.Lock()
 		e.terminalUnsaved = m.store != nil && !saved
 		m.mu.Unlock()
@@ -352,10 +358,9 @@ func (m *agentManager) finish(e *agentEntry, result SpawnAgentRunResult, err err
 		e.record.Error = err.Error()
 	}
 	e.record.UpdatedAt = time.Now()
-	record := e.record
-	record.Media = append([]core.MediaArtifact(nil), e.media...)
+	record := e.snapshotLocked()
 	m.mu.Unlock()
-	saved := m.save(record)
+	saved := m.save(record) && m.flushLabel(e)
 	m.mu.Lock()
 	e.terminalUnsaved = m.store != nil && !saved
 	m.mu.Unlock()
@@ -375,9 +380,8 @@ func lookupAgentRun(ctx context.Context, store session.AgentRunStore, owner, id,
 	var record session.AgentRun
 	if e != nil {
 		e.manager.mu.Lock()
-		record = e.record
+		record = e.snapshotLocked()
 		record.CurrentTool = e.currentTool
-		record.Media = append([]core.MediaArtifact(nil), e.media...)
 		e.manager.mu.Unlock()
 	}
 	if e == nil && store != nil {
@@ -385,13 +389,13 @@ func lookupAgentRun(ctx context.Context, store session.AgentRunStore, owner, id,
 		record, err = store.GetAgentRun(ctx, id)
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
-				return record, nil, fmt.Errorf("agent not found")
+				return record, nil, errAgentNotFound
 			}
 			return record, nil, err
 		}
 	}
 	if record.ID == "" || record.ParentSessionID != parent {
-		return record, nil, fmt.Errorf("agent not found for this parent session")
+		return record, nil, fmt.Errorf("%w for this parent session", errAgentNotFound)
 	}
 	if e == nil && (record.Status == "queued" || record.Status == "running" || record.Status == "awaiting_approval") {
 		if record.OwnerInstanceID == owner || agentrun.OwnerTerminated(record.OwnerInstanceID) {
@@ -421,9 +425,8 @@ func (m *agentManager) snapshot(ctx context.Context, parent string) ([]session.A
 	processAgentEntries.Range(func(_, value any) bool {
 		e := value.(*agentEntry)
 		e.manager.mu.Lock()
-		record := e.record
+		record := e.snapshotLocked()
 		record.CurrentTool = e.currentTool
-		record.Media = append([]core.MediaArtifact(nil), e.media...)
 		e.manager.mu.Unlock()
 		if record.ParentSessionID == parent && !seen[record.ID] {
 			runs = append(runs, record)

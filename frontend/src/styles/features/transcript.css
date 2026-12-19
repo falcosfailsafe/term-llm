@@ -934,6 +934,26 @@
   overflow-wrap: anywhere;
 }
 
+/* Delegated rows: assignment first, real template/model/progress beneath. */
+.subagent-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.subagent-row-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.subagent-row-title {
+  color: var(--text);
+}
+
+.subagent-link {
+  color: var(--link);
+}
+
 .tool-progress-quiet {
   color: color-mix(in srgb, var(--text-muted) 72%, transparent);
 }
