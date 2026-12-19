@@ -28,8 +28,15 @@ func withNotificationWaitObserver(ctx context.Context, run *responseRun) context
 	})
 }
 
+func (run *responseRun) collectedAgentEvents() []session.AgentRun {
+	if run == nil || run.agentCollectionScope == nil {
+		return nil
+	}
+	return run.agentCollectionScope.Provisional()
+}
+
 // Called under run.mu by the existing fenced lifecycle finalizer.
 func notificationTerminal(run *responseRun, outcome session.ResponseRunState, finalRev int64, count int, owner string, fence int64) session.ResponseRunTerminal {
 	anchor, _ := parseDurableResponseMessageID(run.continuationResponseID)
-	return session.ResponseRunTerminal{Active: run.frozen, LinkedDeviceID: run.linkedDeviceID, LinkedToolHandoffMessageID: anchor, ResponseID: run.id, OwnerInstanceID: owner, FencingToken: fence, Outcome: outcome, FinalRev: finalRev, DurableOutputCount: count, EndedAt: time.Now().UTC(), PendingClientCalls: len(run.pendingClientCalls) > 0, PendingClientCallIDs: wire.PendingClientCallIDs(run.pendingClientCalls), AwaitedEvents: run.awaitedEvents, AwaitingAgentJoin: len(run.awaitedEvents) > 0, Recoverable: run.recoverableNotification, AgentEvents: run.agentEvents}
+	return session.ResponseRunTerminal{Active: run.frozen, LinkedDeviceID: run.linkedDeviceID, LinkedToolHandoffMessageID: anchor, ResponseID: run.id, OwnerInstanceID: owner, FencingToken: fence, Outcome: outcome, FinalRev: finalRev, DurableOutputCount: count, EndedAt: time.Now().UTC(), PendingClientCalls: len(run.pendingClientCalls) > 0, PendingClientCallIDs: wire.PendingClientCallIDs(run.pendingClientCalls), AwaitedEvents: run.awaitedEvents, AwaitingAgentJoin: len(run.awaitedEvents) > 0, Recoverable: run.recoverableNotification, AgentEvents: run.agentEvents, AgentWatches: append([]session.AgentWatchClaim(nil), run.agentWatches...), CollectedAgents: run.collectedAgentEvents()}
 }

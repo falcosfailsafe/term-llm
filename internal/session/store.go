@@ -245,6 +245,8 @@ type ResponseRunAdmission struct {
 	// AgentEvents fences a host wake against collection/stop/new generations
 	// in the same transaction as durable parent admission; only ID/generation matter.
 	AgentEvents []AgentRun
+	// AgentWatches fences durable agent watch claims in the same admission.
+	AgentWatches []AgentWatchClaim
 	// AgentBarrier additionally fences against any outstanding direct children.
 	AgentBarrier    bool
 	ResponseID      string
@@ -315,6 +317,13 @@ type ResponseRunTerminal struct {
 	FinalRev                   int64
 	DurableOutputCount         int
 	EndedAt                    time.Time
+	// CollectedAgents are generations observed during a lifecycle turn. They
+	// become durable only when that turn completes successfully, before
+	// notification join ownership is settled.
+	CollectedAgents []AgentRun
+	// AgentWatches are durable child watch registrations satisfied by this
+	// wake; they are acknowledged only by successful settlement.
+	AgentWatches []AgentWatchClaim
 }
 
 // AttentionState is the authoritative per-session terminal-attention watermark.

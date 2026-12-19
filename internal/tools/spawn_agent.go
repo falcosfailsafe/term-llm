@@ -7,27 +7,63 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/term-llm/term-llm/internal/formatutil"
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/llm/engine"
 	"github.com/term-llm/term-llm/internal/session"
+	"github.com/term-llm/term-llm/internal/tools/agentdto"
+	"github.com/term-llm/term-llm/internal/tools/agentpolicy"
 	"github.com/term-llm/term-llm/internal/tools/agentwait"
 	"github.com/term-llm/term-llm/internal/tools/spawnmodel"
 )
 
 // SpawnAgentArgs are the arguments for the spawn_agent tool.
-type SpawnAgentArgs struct {
-	AgentName      string `json:"agent_name"`                 // Required: name of the agent to spawn
-	Prompt         string `json:"prompt"`                     // Required: task/prompt for the sub-agent
-	Timeout        int    `json:"timeout,omitempty"`          // Deprecated alias for wait (seconds)
-	Wait           *int   `json:"wait,omitempty"`             // Time to wait, not a child deadline
-	Model          string `json:"model,omitempty"`            // Optional: exact provider:model override
-	CWD            string `json:"cwd,omitempty"`              // Optional: existing child working directory
-	NotifyWhenDone bool   `json:"notify_when_done,omitempty"` // Reactivate parent session after completion
+type SpawnAgentArgs = agentdto.SpawnAgentArgs
+
+// SpawnAgentResult is the result returned by spawn_agent.
+type SpawnAgentResult struct {
+	AgentName       string    `json:"agent_name"`
+	Output          string    `json:"output,omitempty"`
+	Error           string    `json:"error,omitempty"`
+	Type            string    `json:"type,omitempty"` // Error type for structured handling
+	Duration        int64     `json:"duration_ms,omitempty"`
+	SessionID       string    `json:"session_id,omitempty"` // Child session ID for inspector integration
+	AgentID         string    `json:"agent_id,omitempty"`
+	Label           string    `json:"label,omitempty"`
+	RunGeneration   int64     `json:"run_generation,omitempty"`
+	ConfiguredModel string    `json:"configured_model,omitempty"` // Configured override only; never a fabricated effective model
+	CWD             string    `json:"cwd,omitempty"`
+	TurnsGranted    int       `json:"turns_granted,omitempty"`
+	WakePolicy      string    `json:"wake_policy,omitempty"`
+	Status          string    `json:"status,omitempty"`
+	Resumable       bool      `json:"resumable"`
+	Next            string    `json:"next,omitempty"`
+	Notice          string    `json:"notice,omitempty"` // Ignored-argument guidance
+	TurnsUsed       int       `json:"turns_used,omitempty"`
+	LastActivity    time.Time `json:"last_activity,omitempty"`
+	CurrentTool     string    `json:"current_tool,omitempty"`
+	// Interventions records corrections a human made to this delegated run while
+	// it was executing. They are local corrections inside the assignment this
+	// call already made; they never redefine the assignment itself.
+	Interventions []string `json:"interventions,omitempty"`
+	// InterventionDisposition is queued, consumed, undelivered, or mixed.
+	InterventionDisposition string `json:"intervention_disposition,omitempty"`
+	// CancelledByUser separates a human stop from an execution failure.
+	CancelledByUser bool `json:"cancelled_by_user,omitempty"`
+}
+
+// ParseSpawnAgentResult decodes the durable JSON contract returned by
+// spawn_agent. Callers should use the matching tool call/result identity to
+// decide whether content belongs to spawn_agent; this parser intentionally does
+// not accept arbitrary plain text as a legacy result.
+func ParseSpawnAgentResult(content string) (SpawnAgentResult, error) {
+	return agentdto.Parse(content, func(result *SpawnAgentResult) bool {
+		return result.AgentName != "" || result.Output != "" || result.Error != "" || result.Type != "" || result.Duration != 0 || result.SessionID != "" || result.AgentID != "" || result.Status != ""
+	})
 }
 
 // Interventions carry a delivery disposition because queue acceptance is not
@@ -44,51 +80,6 @@ const (
 	// InterventionMixed means some corrections were consumed and some were not.
 	InterventionMixed = "mixed"
 )
-
-// SpawnAgentResult is the result returned by spawn_agent.
-type SpawnAgentResult struct {
-	AgentName    string    `json:"agent_name"`
-	Output       string    `json:"output,omitempty"`
-	Error        string    `json:"error,omitempty"`
-	Type         string    `json:"type,omitempty"` // Error type for structured handling
-	Duration     int64     `json:"duration_ms,omitempty"`
-	SessionID    string    `json:"session_id,omitempty"` // Child session ID for inspector integration
-	AgentID      string    `json:"agent_id,omitempty"`
-	Status       string    `json:"status,omitempty"`
-	Resumable    bool      `json:"resumable"`
-	Next         string    `json:"next,omitempty"`
-	Notice       string    `json:"notice,omitempty"` // Ignored-argument guidance
-	TurnsUsed    int       `json:"turns_used,omitempty"`
-	LastActivity time.Time `json:"last_activity,omitempty"`
-	CurrentTool  string    `json:"current_tool,omitempty"`
-	// Interventions records corrections a human made to this delegated run while
-	// it was executing. They are local corrections inside the assignment this
-	// call already made; they never redefine the assignment itself.
-	Interventions []string `json:"interventions,omitempty"`
-	// InterventionDisposition is queued, consumed, undelivered, or mixed.
-	InterventionDisposition string `json:"intervention_disposition,omitempty"`
-	// CancelledByUser separates a human stop from an execution failure.
-	CancelledByUser bool `json:"cancelled_by_user,omitempty"`
-}
-
-// ParseSpawnAgentResult decodes the durable JSON contract returned by
-// spawn_agent. Callers should use the matching tool call/result identity to
-// decide whether content belongs to spawn_agent; this parser intentionally does
-// not accept arbitrary plain text as a legacy result.
-func ParseSpawnAgentResult(content string) (SpawnAgentResult, error) {
-	content = strings.TrimSpace(content)
-	if content == "" {
-		return SpawnAgentResult{}, errors.New("empty spawn_agent result")
-	}
-	var result SpawnAgentResult
-	if err := json.Unmarshal([]byte(content), &result); err != nil {
-		return SpawnAgentResult{}, fmt.Errorf("decode spawn_agent result: %w", err)
-	}
-	if result.AgentName == "" && result.Output == "" && result.Error == "" && result.Type == "" && result.Duration == 0 && result.SessionID == "" && result.AgentID == "" && result.Status == "" {
-		return SpawnAgentResult{}, errors.New("spawn_agent result has no recognized fields")
-	}
-	return result, nil
-}
 
 // SubagentEventType identifies the type of subagent event.
 type SubagentEventType string
@@ -138,16 +129,7 @@ type SubagentEvent struct {
 // callID is the tool call ID of the spawn_agent call.
 type SubagentEventCallback func(callID string, event SubagentEvent)
 
-// SpawnAgentRunResult contains the output from a sub-agent run.
-type SpawnAgentRunResult struct {
-	Output    string // Text output from the agent
-	SessionID string // Child session ID for inspector integration (empty if session tracking disabled)
-	// Interventions and their aggregate disposition are reported by hosts that
-	// can steer a live child. Hosts without that capability leave them empty.
-	Interventions           []string
-	InterventionDisposition string
-	CancelledByUser         bool
-}
+type SpawnAgentRunResult = agentdto.RunResult
 
 // SpawnAgentCatalog is the optional read-only catalog exposed by runners that
 // can prove which named agent definitions the current runtime can resolve.
@@ -344,7 +326,7 @@ func (t *SpawnAgentTool) Spec() core.ToolSpec {
 Guidelines:
 - Spawn multiple agents concurrently for independent analysis tasks
 - Each agent runs with its own context and tools
-- If the wait budget expires the child keeps running; use wait_agent, continue_agent, cancel_agent, or list_agents
+- The wait budget never limits execution. If the child is still working, follow its next hint. Keep doing non-overlapping work, yield for a supported wake, or block with wait_agent. Do not sleep, poll, or spawn a duplicate.
 - Use descriptive prompts that give the agent clear objectives
 - Only set model when the user explicitly asks for a specific model/provider, and use exact provider:model format`,
 		Schema: map[string]any{
@@ -365,8 +347,9 @@ Guidelines:
 					"maximum":     3600,
 				},
 				"wait":             map[string]any{"type": "integer", "description": "Seconds to wait before detaching; 0 returns immediately (default 300)", "minimum": 0, "maximum": 3600},
-				"notify_when_done": map[string]any{"type": "boolean", "description": "Wake the parent agent loop as soon as this child finishes; web host only, ignored elsewhere"},
+				"notify_when_done": map[string]any{"type": "boolean", "description": "Wake the parent eagerly on supported web and terminal-chat hosts, even while siblings run. Persists across continuation; ignored on other hosts."},
 				"cwd":              map[string]any{"type": "string", "description": "Optional existing child working directory; relative paths resolve against the parent's current working directory. Access still requires normal workspace approval."},
+				"label":            map[string]any{"type": "string", "maxLength": formatutil.MaxDisplayLabelRunes, "description": "Optional short presentation label shown on lifecycle receipts and metadata notices; never identity or an instruction."},
 				"model": map[string]any{
 					"type":        "string",
 					"description": "Optional model override in provider:model format. Use an exact model ID or a supported provider shorthand. If omitted, the sub-agent uses its configured/default model.",
@@ -484,26 +467,9 @@ func (t *SpawnAgentTool) PermittedAgentNames() ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list spawnable agents: %w", err)
 	}
-	names = append([]string(nil), names...)
-	sort.Strings(names)
-	permitted := make([]string, 0, len(names))
-	seen := make(map[string]struct{}, len(names))
-	for _, name := range names {
-		if name == "" {
-			continue
-		}
-		if _, duplicate := seen[name]; duplicate {
-			continue
-		}
-		seen[name] = struct{}{}
-		if err := policy.authorize(name, false); err != nil {
-			continue
-		}
-		// ListSpawnAgentNames is the catalog's validated listing contract. Do not
-		// resolve every entry a second time on each completion query.
-		permitted = append(permitted, name)
-	}
-	return permitted, nil
+	// ListSpawnAgentNames is the catalog's validated listing contract. Do not
+	// resolve every entry a second time on each completion query.
+	return agentpolicy.PermittedNames(names, func(name string) error { return policy.authorize(name, false) }), nil
 }
 
 func spawnAgentErrorOutput(content string, timedOut bool) core.ToolOutput {
@@ -530,6 +496,10 @@ func (t *SpawnAgentTool) Execute(ctx context.Context, args json.RawMessage) (cor
 	if a.Prompt == "" {
 		return spawnAgentErrorOutput(t.formatError(ErrInvalidParams, "prompt is required"), false), nil
 	}
+	if err := formatutil.ValidDisplayLabel(a.Label); err != nil {
+		return spawnAgentErrorOutput(t.formatError(ErrInvalidParams, err.Error()), false), nil
+	}
+	label := formatutil.NormalizeDisplayLabel(a.Label)
 	runner, currentDepth, policyErr := t.localSpawnPolicy(a.AgentName)
 	if policyErr != nil {
 		errType := ErrExecutionFailed
@@ -568,7 +538,7 @@ func (t *SpawnAgentTool) Execute(ctx context.Context, args json.RawMessage) (cor
 	cb := func(eventCallID string, event SubagentEvent) {
 		emitExecutionSubagentEvent(executionCallback, callID, eventCallID, event)
 	}
-	initial := session.AgentRun{Model: strings.TrimSpace(t.config.AgentModels[a.AgentName]), BaseDir: baseDir, NotifyWhenDone: a.NotifyWhenDone && !ignoreNotify, NotifyOrigin: origin}
+	initial := session.AgentRun{Label: label, Model: strings.TrimSpace(t.config.AgentModels[a.AgentName]), BaseDir: baseDir, NotifyWhenDone: a.NotifyWhenDone && !ignoreNotify, NotifyOrigin: origin}
 	entry, startErr := t.manager.start(ctx, a.AgentName, a.Prompt, requestedModel, callID, cb, t.GetEventCallback(), runner, currentDepth+1, false, "", initial)
 	if startErr != nil {
 		return spawnAgentErrorOutput(t.formatError(ErrExecutionFailed, startErr.Error()), false), nil
@@ -607,7 +577,7 @@ func withIgnoredNotifyNotice(out core.ToolOutput, detached bool) core.ToolOutput
 	if !detached || json.Unmarshal([]byte(out.Content), &result) != nil {
 		return out
 	}
-	result.Notice = "notify_when_done was ignored; use wait_agent if you need this result"
+	result.Notice = "notify_when_done was ignored on this host"
 	out.Content = marshalAgentResult(result)
 	return out
 }
@@ -642,8 +612,12 @@ func resolveAgentCWD(runner SpawnAgentRunner, cwd string) (string, error) {
 func (t *SpawnAgentTool) trustedCompletionOrigin(ctx context.Context) string {
 	parent := core.SessionIDFromContext(ctx)
 	origin, ok := QueueAgentOriginFromContext(ctx)
-	if parent != "" && ok && origin.Origin == QueueAgentOriginWeb && origin.SessionID == parent && agentCompletionWake(ctx) != nil && t.manager.store != nil {
-		return QueueAgentOriginWeb
+	if parent == "" || !ok || origin.SessionID != parent || agentCompletionWake(ctx) == nil || t.manager.store == nil {
+		return ""
+	}
+	switch origin.Origin {
+	case QueueAgentOriginWeb, QueueAgentOriginTUI:
+		return origin.Origin
 	}
 	return ""
 }

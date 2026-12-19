@@ -56,7 +56,15 @@ func (m *Model) acquireTurnLease(ctx context.Context, sessionID string) (*turnLe
 }
 
 func (m *Model) acquireAgentTurnLease(ctx context.Context, sessionID string, events []session.AgentRun) (*turnLease, error) {
-	if len(events) == 0 && m.agentBarrierAdmitting.Load() {
+	return m.acquireAgentTurnLeaseMode(ctx, sessionID, events, len(events) > 0)
+}
+
+func (m *Model) acquireAgentTurnLeaseMode(ctx context.Context, sessionID string, events []session.AgentRun, barrier bool) (*turnLease, error) {
+	return m.acquireAgentTurnLeaseWake(ctx, sessionID, events, nil, barrier)
+}
+
+func (m *Model) acquireAgentTurnLeaseWake(ctx context.Context, sessionID string, events []session.AgentRun, watches []session.AgentWatchClaim, barrier bool) (*turnLease, error) {
+	if len(events) == 0 && len(watches) == 0 && m.agentBarrierAdmitting.Load() {
 		return nil, session.ErrSessionTurnOwned
 	}
 	if m == nil || m.store == nil || strings.TrimSpace(sessionID) == "" {
@@ -73,8 +81,9 @@ func (m *Model) acquireAgentTurnLease(ctx context.Context, sessionID string, eve
 	responseID := "tui_turn_" + session.NewID()
 	lease, err := lifecycle.AdmitResponseRun(admitCtx, session.ResponseRunAdmission{
 		AgentEvents:     events,
-		Turn:            &session.NotificationTurnAdmission{Human: len(events) == 0},
-		AgentBarrier:    len(events) > 0,
+		AgentWatches:    watches,
+		Turn:            &session.NotificationTurnAdmission{Human: len(events) == 0 && len(watches) == 0},
+		AgentBarrier:    barrier,
 		ResponseID:      responseID,
 		SessionID:       sessionID,
 		RunEpoch:        time.Now().UnixNano(),

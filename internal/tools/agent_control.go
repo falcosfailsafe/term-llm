@@ -9,7 +9,6 @@ import (
 
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/session"
-	"github.com/term-llm/term-llm/internal/tools/agentrun"
 	"github.com/term-llm/term-llm/internal/tools/agentwait"
 )
 
@@ -25,68 +24,35 @@ type agentControlTool struct {
 	spawn *SpawnAgentTool
 }
 
-func (t *agentControlTool) Spec() core.ToolSpec {
-	props := map[string]any{}
-	required := []string{}
-	description := ""
-	switch t.name {
-	case WaitAgentToolName:
-		props["agent_ids"] = map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Child session IDs to wait for"}
-		props["max_wait"] = map[string]any{"type": "integer", "minimum": 0, "maximum": 3600, "description": "Wait budget in seconds; 0 takes a snapshot"}
-		required = []string{"agent_ids"}
-		description = "Wait for agents without cancelling them; returns their current status."
-	case ContinueAgentToolName:
-		props["agent_id"] = map[string]any{"type": "string"}
-		props["instructions"] = map[string]any{"type": "string", "description": "New instruction for a stopped agent, or steering for a running agent"}
-		props["force"] = map[string]any{"type": "boolean", "description": "Force resumption despite possible concurrent work on another host; may duplicate side effects"}
-		props["wait"] = map[string]any{"type": "integer", "minimum": 0, "maximum": 3600}
-		required = []string{"agent_id"}
-		description = "Steer a running agent or resume a stopped agent with a fresh turn budget."
-	case CancelAgentToolName:
-		props["agent_id"] = map[string]any{"type": "string"}
-		required = []string{"agent_id"}
-		description = "Cancel an agent and its active descendants; it may be resumed later."
-	case ListAgentsToolName:
-		props["status"] = map[string]any{
-			"type":        "string",
-			"description": "Optional status filter; omit or use \"all\" to list every agent.",
-			"enum":        []string{"all", "queued", "running", "awaiting_approval", "completed", "turn_limit", "cancelled", "interrupted", "failed", "running_elsewhere"},
-		}
-		description = "List agents belonging to this parent session, including interrupted agents from earlier processes."
-	}
-	return core.ToolSpec{Name: t.name, Description: description, Schema: map[string]any{"type": "object", "properties": props, "required": required, "additionalProperties": false}}
-}
+func (t *agentControlTool) Spec() core.ToolSpec { return agentwait.Spec(t.name) }
 
 // Preview names the agents a call targets; the tool name is already shown.
 func (t *agentControlTool) Preview(args json.RawMessage) string {
+	if t.name == WaitAgentToolName {
+		a, err := agentwait.DecodeArgs(args)
+		if err != nil {
+			return ""
+		}
+		ids := strings.Join(a.AgentIDs, ", ")
+		if a.Mode == "peek" || a.Mode == "watch" {
+			return a.Mode + ": " + ids
+		}
+		return ids
+	}
 	var a agentControlArgs
 	if json.Unmarshal(args, &a) != nil {
 		return ""
 	}
 	switch t.name {
-	case WaitAgentToolName:
-		return strings.Join(a.AgentIDs, ", ")
 	case ListAgentsToolName:
 		return a.Status
 	}
 	return a.AgentID
 }
 
-type agentControlArgs struct {
-	AgentID      string   `json:"agent_id"`
-	AgentIDs     []string `json:"agent_ids"`
-	Instructions string   `json:"instructions"`
-	Force        bool     `json:"force"`
-	Wait         *int     `json:"wait"`
-	MaxWait      int      `json:"max_wait"`
-	Status       string   `json:"status"`
-}
+type agentControlArgs = agentwait.ControlArgs
 
 func (t *agentControlTool) Execute(ctx context.Context, args json.RawMessage) (core.ToolOutput, error) {
-	var a agentControlArgs
-	if err := json.Unmarshal(args, &a); err != nil {
-		return agentControlError(fmt.Sprintf("invalid arguments: %v", err)), nil
-	}
 	parent := agentParent(ctx)
 	if parent == "" {
 		if provider, ok := t.spawn.snapshotLocalSpawnPolicy().runner.(interface{ ParentAgentSessionID() string }); ok {
@@ -96,12 +62,17 @@ func (t *agentControlTool) Execute(ctx context.Context, args json.RawMessage) (c
 	if parent == "" {
 		return agentControlError("agent lifecycle requires a parent session"), nil
 	}
+	if t.name == WaitAgentToolName {
+		return t.wait(ctx, parent, args), nil
+	}
+	var a agentControlArgs
+	if err := json.Unmarshal(args, &a); err != nil {
+		return agentControlError(fmt.Sprintf("invalid arguments: %v", err)), nil
+	}
 	var out core.ToolOutput
 	switch t.name {
 	case ListAgentsToolName:
 		out = t.list(ctx, parent, a)
-	case WaitAgentToolName:
-		out = t.wait(ctx, parent, a)
 	case CancelAgentToolName:
 		out = t.cancel(ctx, parent, a)
 	case ContinueAgentToolName:
@@ -125,71 +96,34 @@ func (t *agentControlTool) list(ctx context.Context, parent string, a agentContr
 		if a.Status != "" && a.Status != "all" && r.Status != a.Status {
 			continue
 		}
-		resumable := session.AgentRunResumable(ctx, t.spawn.manager.store, r) && !agentLifecycleRestricted(ctx)
-		if notice, _ := ctx.Value(agentRecoveryNoticeKey{}).(bool); notice && r.Status == "failed" {
-			resumable = false
-		}
-		filtered = append(filtered, map[string]any{
+		entry := map[string]any{
 			"agent_id": r.ID, "agent_name": r.AgentName, "prompt_summary": session.TruncateSummary(r.Prompt),
-			"status": r.Status, "stop_reason": r.StopReason, "resumable": resumable, "turns_used": r.TurnsUsed,
-			"turns_granted": r.TurnsGranted, "last_activity": r.UpdatedAt, "collected": !r.CollectedAt.IsZero(), "current_tool": r.CurrentTool,
-		})
+			"status": r.Status, "stop_reason": r.StopReason,
+			"resumable":  agentLifecyclePolicyFor(ctx, t.spawn.manager.store, r).Resumable,
+			"turns_used": r.TurnsUsed, "last_activity": r.UpdatedAt,
+			"collected": !r.CollectedAt.IsZero(), "current_tool": r.CurrentTool,
+		}
+		for key, value := range agentReceiptMetadataMap(r) {
+			entry[key] = value
+		}
+		entry["turns_granted"] = r.TurnsGranted
+		filtered = append(filtered, entry)
 	}
 	data, _ := json.Marshal(filtered)
 	return core.TextOutput(string(data))
 }
 
-func (t *agentControlTool) wait(ctx context.Context, parent string, a agentControlArgs) core.ToolOutput {
-	if len(a.AgentIDs) == 0 {
-		return agentControlError("agent_ids is required")
+func (t *agentControlTool) wait(ctx context.Context, parent string, raw json.RawMessage) core.ToolOutput {
+	a, err := agentwait.DecodeArgs(raw)
+	if err != nil {
+		return agentControlError(fmt.Sprintf("invalid arguments: %v", err))
 	}
-	if a.MaxWait < 0 || a.MaxWait > 3600 {
-		return agentControlError("max_wait must be between 0 and 3600")
+	out, err := agentwait.Wait(ctx, parent, a, &agentWaitHost{ctx: ctx, m: t.spawn.manager})
+	if err != nil {
+		return agentControlError(err.Error())
 	}
-	m := t.spawn.manager
-	results := make([]json.RawMessage, 0, len(a.AgentIDs))
-	// Media produced by detached children is only delivered when collected;
-	// releaseCollected drops it afterwards, so carry it on this tool result.
-	var media []core.MediaArtifact
-	// Resolve every ID before waiting or collecting anything: an unknown ID
-	// must not discard results (and media) already collected for earlier IDs,
-	// which cannot be delivered again once their entries are released.
-	for _, id := range a.AgentIDs {
-		if _, _, err := m.get(ctx, id, parent); err != nil {
-			return agentControlError(fmt.Sprintf("%s: %v", id, err))
-		}
-	}
-	deadline := time.Now().Add(time.Duration(a.MaxWait) * time.Second)
-	for _, id := range a.AgentIDs {
-		record, e, err := m.get(ctx, id, parent)
-		if err != nil {
-			// Results already collected above cannot be delivered again;
-			// report this entry's failure alongside them instead of dropping
-			// the whole response.
-			failure, _ := json.Marshal(map[string]string{"agent_id": id, "error": err.Error()})
-			results = append(results, failure)
-			continue
-		}
-		if e != nil && a.MaxWait > 0 {
-			attached := m.attach(e, SubagentEventCallbackFromContext(ctx), core.CallIDFromContext(ctx))
-			if remaining := time.Until(deadline); remaining > 0 {
-				m.wait(ctx, e, remaining)
-			}
-			m.detach(e, attached)
-			record, _, _ = m.get(ctx, id, parent)
-		}
-		agentwait.Observe(ctx, record, a.MaxWait > 0)
-		out := m.deliver(ctx, record, e)
-		results = append(results, json.RawMessage(out.Content))
-		media = append(media, out.Media...)
-	}
-	data, _ := json.Marshal(results)
-	out := core.TextOutput(string(data))
-	out.Media = core.NormalizeMedia(media, nil)
 	return out
 }
-
-func agentTerminal(status string) bool { return agentrun.Terminal(status) }
 
 func (t *agentControlTool) cancel(ctx context.Context, parent string, a agentControlArgs) core.ToolOutput {
 	m := t.spawn.manager
@@ -205,35 +139,47 @@ func (t *agentControlTool) cancel(ctx context.Context, parent string, a agentCon
 	return m.output(ctx, record, e)
 }
 
+const agentRecoveryRestartPolicy = "A host lifecycle notice may continue only completed or turn_limit children; obtain explicit user confirmation in a subsequent turn to restart interrupted, cancelled, or failed work."
+
 func (t *agentControlTool) continueRun(ctx context.Context, parent string, a agentControlArgs) core.ToolOutput {
-	if notice, _ := ctx.Value(agentRecoveryNoticeKey{}).(bool); notice {
-		record, _, err := t.spawn.manager.get(ctx, a.AgentID, parent)
-		if err != nil || (record.Status != "completed" && record.Status != "turn_limit") {
-			return agentControlError("A host lifecycle notice may continue only completed or turn_limit children; obtain explicit user confirmation in a subsequent turn to restart interrupted, cancelled, or failed work.")
-		}
-	}
 	m := t.spawn.manager
 	record, e, err := m.get(ctx, a.AgentID, parent)
+	recovery := agentRecoveryNotice(ctx)
 	if err != nil {
+		if recovery {
+			return agentControlError(agentRecoveryRestartPolicy)
+		}
 		return agentControlError(err.Error())
 	}
+	policy := agentLifecyclePolicyFor(ctx, m.store, record)
 	if e != nil {
 		switch record.Status {
 		case "queued":
-			out := agentOutput(record)
+			out := m.output(ctx, record, e)
 			var result SpawnAgentResult
-			_ = json.Unmarshal([]byte(out.Content), &result)
-			result.Next = "agent not started yet; retry continue_agent once running or wait_agent for completion"
-			out.Content = marshalAgentResult(result)
+			if strings.TrimSpace(a.Instructions) != "" && json.Unmarshal([]byte(out.Content), &result) == nil {
+				result.InterventionDisposition = InterventionUndelivered
+				result.Next = "The agent has not started; your instructions were NOT delivered. Retry the correction with continue_agent once it is running."
+				out.Content = marshalAgentResult(result)
+			}
 			return out
 		case "running", "awaiting_approval":
-			return t.steer(record, e, a)
+			if !policy.CanSteer {
+				return agentControlError(agentRecoveryRestartPolicy)
+			}
+			return t.steer(ctx, record, e, a)
 		}
+	}
+	if policy.Restricted {
+		return agentControlError(agentRecoveryRestartPolicy)
+	}
+	if recovery && !policy.CanContinue {
+		return agentControlError(agentRecoveryRestartPolicy)
 	}
 	if record.Status == "running_elsewhere" && !a.Force {
 		return agentControlError("agent may still be running on another process; pass force:true to risk duplicate side effects")
 	}
-	if record.Status == "failed" && !session.AgentRunResumable(ctx, m.store, record) {
+	if record.Status == "failed" && !policy.CanContinue {
 		return agentControlError("failed agent has no saved assistant/tool history; call spawn_agent again")
 	}
 	budget := t.spawn.config.DefaultTimeout
@@ -251,8 +197,8 @@ func (t *agentControlTool) continueRun(ctx context.Context, parent string, a age
 	// Continuation uses this control's configured runner and depth, not mutable
 	// manager fields: a script cell binds a frozen view of the shared service and
 	// a later host rewiring must not retarget it.
-	policy := t.spawn.snapshotLocalSpawnPolicy()
-	runner, depth := policy.runner, policy.depth
+	spawnPolicy := t.spawn.snapshotLocalSpawnPolicy()
+	runner, depth := spawnPolicy.runner, spawnPolicy.depth
 	if runner == nil {
 		return agentControlError("agent runner unavailable")
 	}
@@ -276,7 +222,7 @@ func (t *agentControlTool) continueRun(ctx context.Context, parent string, a age
 	return out
 }
 
-func (t *agentControlTool) steer(record session.AgentRun, e *agentEntry, a agentControlArgs) core.ToolOutput {
+func (t *agentControlTool) steer(ctx context.Context, record session.AgentRun, e *agentEntry, a agentControlArgs) core.ToolOutput {
 	runner := t.steerRunner(e)
 	continuation, ok := runner.(AgentContinuation)
 	if !ok {
@@ -289,7 +235,10 @@ func (t *agentControlTool) steer(record session.AgentRun, e *agentEntry, a agent
 	result := map[string]any{
 		"agent_id": a.AgentID, "status": record.Status, "steering_id": id,
 		"intervention_disposition": disposition, "resumable": false,
-		"next": fmt.Sprintf("wait_agent({\"agent_ids\":[%q]})", a.AgentID),
+		"next": agentwait.RunningNext(ctx, t.spawn.manager.store, record, true),
+	}
+	for key, value := range agentReceiptMetadataMap(record) {
+		result[key] = value
 	}
 	if disposition == "undelivered" {
 		result["next"] = fmt.Sprintf("instruction was NOT delivered; call continue_agent({\"agent_id\":%q,\"instructions\":%q}) again after the agent stops", a.AgentID, a.Instructions)

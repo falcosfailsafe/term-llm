@@ -15,11 +15,11 @@ import (
 	"time"
 
 	"github.com/term-llm/term-llm/internal/llm/core"
-	"github.com/term-llm/term-llm/internal/llm/engine"
 	"github.com/term-llm/term-llm/internal/restart"
 	"github.com/term-llm/term-llm/internal/runtimeoutput"
 	"github.com/term-llm/term-llm/internal/session"
 	"github.com/term-llm/term-llm/internal/tools/agentrun"
+	"github.com/term-llm/term-llm/internal/tools/agentwait"
 	"github.com/term-llm/term-llm/internal/tools/spawnmodel"
 )
 
@@ -29,6 +29,9 @@ type AgentContinuation interface {
 	ContinueAgent(context.Context, string, string, string, int, string, SpawnAgentRunOptions, SubagentEventCallback) (SpawnAgentRunResult, error)
 	SteerAgent(string, string) (string, string)
 }
+
+// AgentRunAdmissionError means a child continuation failed before execution began.
+type AgentRunAdmissionError = agentrun.AdmissionError
 
 type agentAttachment struct {
 	callback SubagentEventCallback
@@ -118,14 +121,19 @@ func (m *agentManager) start(ctx context.Context, name, prompt, requestedModel, 
 		ctx = core.ContextWithSessionID(ctx, parent)
 	}
 	now := time.Now()
-	record := session.AgentRun{ID: id, ParentSessionID: parent, AgentName: name, Prompt: prompt, Model: cmp.Or(requestedModel, existing.Model), BaseDir: existing.BaseDir, RunGeneration: existing.RunGeneration + 1, NotifyWhenDone: existing.NotifyWhenDone, NotifyOrigin: existing.NotifyOrigin, Status: "queued", TurnsGranted: DefaultSubagentMaxTurns, OwnerInstanceID: m.owner, UpdatedAt: now}
+	grant := resolveAgentTurnGrant(runner, name)
+	record := session.AgentRun{ID: id, ParentSessionID: parent, AgentName: name, Label: existing.Label, Prompt: prompt, Model: cmp.Or(requestedModel, existing.Model), BaseDir: existing.BaseDir, RunGeneration: existing.RunGeneration + 1, NotifyWhenDone: existing.NotifyWhenDone, NotifyOrigin: existing.NotifyOrigin, Status: "queued", TurnsGranted: grant, OwnerInstanceID: m.owner, UpdatedAt: now}
 	origin, _ := QueueAgentOriginFromContext(ctx)
 	if parent != "" && origin.SessionID == parent {
 		record.ParentResponseID = origin.ResponseID
 	}
 	if resume {
 		record.TurnsUsed = existing.TurnsUsed
-		record.TurnsGranted = existing.TurnsGranted + DefaultSubagentMaxTurns
+		base := existing.TurnsGranted
+		if base <= 0 {
+			base = grant
+		}
+		record.TurnsGranted = base + grant
 	}
 	detached, cancelCause := context.WithCancelCause(context.WithoutCancel(ctx))
 	cancel := func() { cancelCause(errAgentCancelled) }
@@ -230,13 +238,13 @@ func (m *agentManager) run(ctx context.Context, e *agentEntry, runner SpawnAgent
 	case m.slots <- struct{}{}:
 		defer func() { <-m.slots }()
 	case <-ctx.Done():
-		m.finish(e, SpawnAgentRunResult{}, agentStopError(ctx, ctx.Err()))
+		m.finish(e, SpawnAgentRunResult{}, agentrun.StopError(ctx, ctx.Err()))
 		return
 	}
 	m.mu.Lock()
 	if ctx.Err() != nil {
 		m.mu.Unlock()
-		m.finish(e, SpawnAgentRunResult{}, agentStopError(ctx, ctx.Err()))
+		m.finish(e, SpawnAgentRunResult{}, agentrun.StopError(ctx, ctx.Err()))
 		return
 	}
 	e.queued = false
@@ -296,22 +304,7 @@ func (m *agentManager) run(ctx context.Context, e *agentEntry, runner SpawnAgent
 	} else {
 		result, err = runner.RunAgentWithCallback(ctx, e.record.AgentName, e.record.Prompt, depth, e.originCallID, cb)
 	}
-	m.finish(e, result, agentStopError(ctx, err))
-}
-
-// agentStopError attributes a stop caused by a reload's grace-period
-// cancellation, so the run ends "interrupted" (resumable after the restart)
-// rather than looking like a user's cancel_agent.
-func agentStopError(ctx context.Context, err error) error {
-	if err == nil || errors.Is(err, restart.ErrInterrupt) || !errors.Is(context.Cause(ctx), restart.ErrInterrupt) {
-		return err
-	}
-	return fmt.Errorf("%w: %w", restart.ErrInterrupt, err)
-}
-
-func isTypedTurnLimit(err error) bool {
-	var limit *engine.MaxTurnsExceededError
-	return errors.As(err, &limit)
+	m.finish(e, result, agentrun.StopError(ctx, err))
 }
 
 func (m *agentManager) finish(e *agentEntry, result SpawnAgentRunResult, err error) {
@@ -339,7 +332,7 @@ func (m *agentManager) finish(e *agentEntry, result SpawnAgentRunResult, err err
 		e.record.Status = "interrupted"
 	case errors.Is(err, context.Canceled):
 		e.record.Status = "cancelled"
-	case isTypedTurnLimit(err):
+	case agentrun.TypedTurnLimit(err):
 		e.record.Status = "turn_limit"
 	case err != nil:
 		e.record.Status = "failed"
@@ -495,13 +488,11 @@ func (m *agentManager) attach(e *agentEntry, cb SubagentEventCallback, callID st
 func agentOutput(a session.AgentRun) core.ToolOutput {
 	status := a.Status
 	result := SpawnAgentResult{AgentName: a.AgentName, AgentID: a.ID, SessionID: a.ID, Status: status, Output: a.Output, Error: a.Error, Duration: 0, TurnsUsed: a.TurnsUsed, LastActivity: a.UpdatedAt, CurrentTool: a.CurrentTool}
+	applyAgentReceiptMetadata(&result, a)
 	if status == "failed" {
 		result.Type = string(ErrExecutionFailed)
 	}
 	switch status {
-	case "queued", "running", "awaiting_approval", "running_elsewhere":
-		result.Resumable = false
-		result.Next = fmt.Sprintf("wait_agent({\"agent_ids\":[%q]})", a.ID)
 	case "completed":
 		result.Resumable = true
 		result.Next = "result is final; use continue_agent only if you have follow-up work"
@@ -515,6 +506,12 @@ func agentOutput(a session.AgentRun) core.ToolOutput {
 
 func (m *agentManager) output(ctx context.Context, record session.AgentRun, e *agentEntry) core.ToolOutput {
 	out := agentOutput(record)
+	applyReceiptPolicy := func(payload *SpawnAgentResult) {
+		if next := agentwait.RunningNext(ctx, m.store, record, e != nil); next != "" {
+			payload.Next = next
+		}
+		applyAgentReceiptPolicy(agentLifecyclePolicyFor(ctx, m.store, record), record, payload)
+	}
 	if record.Status == "failed" && session.AgentRunResumable(ctx, m.store, record) {
 		var payload SpawnAgentResult
 		_ = json.Unmarshal([]byte(out.Content), &payload)
@@ -523,6 +520,11 @@ func (m *agentManager) output(ctx context.Context, record session.AgentRun, e *a
 		out.Content = marshalAgentResult(payload)
 	}
 	if e == nil {
+		var payload SpawnAgentResult
+		if json.Unmarshal([]byte(out.Content), &payload) == nil {
+			applyReceiptPolicy(&payload)
+			out.Content = marshalAgentResult(payload)
+		}
 		if record.CollectedAt.IsZero() {
 			out.Media = core.NormalizeMedia(record.Media, nil)
 		}
@@ -539,6 +541,7 @@ func (m *agentManager) output(ctx context.Context, record session.AgentRun, e *a
 	if json.Unmarshal([]byte(out.Content), &payload) != nil {
 		return out
 	}
+	applyAgentReceiptMetadata(&payload, record)
 	payload.Interventions = result.Interventions
 	payload.InterventionDisposition = result.InterventionDisposition
 	payload.CancelledByUser = result.CancelledByUser
@@ -563,6 +566,7 @@ func (m *agentManager) output(ctx context.Context, record session.AgentRun, e *a
 	if admission != nil {
 		payload.Duration = 0
 	}
+	applyReceiptPolicy(&payload)
 	out.Content = marshalAgentResult(payload)
 	out.Media = core.NormalizeMedia(media, nil)
 	return out
@@ -698,6 +702,10 @@ func (m *agentManager) collect(ctx context.Context, record session.AgentRun, e *
 		return record, nil
 	}
 	if record.CollectedAt.IsZero() {
+		if scope := agentCollectionScope(ctx); scope != nil {
+			scope.Add(record)
+			return record, nil
+		}
 		record.CollectedAt = time.Now()
 	}
 	// A detached entry may belong to a prior turn whose store has already
@@ -814,18 +822,6 @@ func interruptAgentsForParent(parent string, suppressWake bool) func(context.Con
 // returned; it may then be delivered again, which beats losing it.
 func (m *agentManager) deliver(ctx context.Context, record session.AgentRun, e *agentEntry) core.ToolOutput {
 	out := m.output(ctx, record, e)
-	recovery, _ := ctx.Value(agentRecoveryNoticeKey{}).(bool)
-	if agentLifecycleRestricted(ctx) || (recovery && (record.Status == "interrupted" || record.Status == "cancelled" || record.Status == "failed")) {
-		var result SpawnAgentResult
-		if json.Unmarshal([]byte(out.Content), &result) == nil && result.Resumable {
-			result.Resumable = false
-			result.Next = "Obtain explicit human confirmation in a subsequent turn before restarting this work."
-			if agentLifecycleRestricted(ctx) {
-				result.Next = "This lifecycle turn may collect results, but cannot start or continue child work."
-			}
-			out.Content = marshalAgentResult(result)
-		}
-	}
 	if !agentTerminal(record.Status) {
 		return out
 	}
@@ -837,4 +833,13 @@ func (m *agentManager) deliver(ctx context.Context, record session.AgentRun, e *
 		e.manager.releaseCollected(e)
 	}
 	return out
+}
+
+func resolveAgentTurnGrant(runner SpawnAgentRunner, agentName string) int {
+	if resolver, ok := runner.(interface{ SpawnAgentMaxTurns(string) int }); ok {
+		if turns := resolver.SpawnAgentMaxTurns(agentName); turns > 0 {
+			return turns
+		}
+	}
+	return DefaultSubagentMaxTurns
 }

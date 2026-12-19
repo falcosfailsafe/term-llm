@@ -53,13 +53,14 @@ lists the callable names admitted to this cell; it is not the complete direct-to
 catalogue. Undeclared tools are direct-only. Enabling code mode never enables other
 tools or grants permissions.
 
-Agent orchestration (`spawn_agent`, `wait_agent`, `continue_agent`, `cancel_agent`,
-`list_agents`), durable jobs (`queue_agent`, `wait_for_jobs`), `update_plan`,
+Agent orchestration (`spawn_agent`, `wait_agent`, `continue_agent`,
+`cancel_agent`, `list_agents`), durable jobs (`queue_agent`, `wait_for_jobs`), `update_plan`,
 `search_skills` and `run_agent_script` can be composed when enabled and bound by the
-host. They retain the same parent ownership, depth, model policy, workspace and
-concurrency restrictions as direct calls. Cancelling a script does not itself mean
-that independently started children or jobs were cancelled: reconcile the returned
-handles, and use explicit lifecycle tools. Host Stop/shutdown rules still apply.
+host. They keep direct calls' parent ownership, depth, model policy, workspace, and
+concurrency restrictions. Cancelling a script does not cancel independently started
+children or jobs: reconcile returned handles and use explicit lifecycle tools.
+`wait_agent` defaults to a 240-second collect budget; `max_wait: 0` collects ready
+results. Peek is immediate without collecting. Watch and yield on supported hosts.
 
 Recursive script controls, finishing/output tools, handovers, `ask_user`,
 `manage_workspace`, live settings/session switching, skill activation, UI extension
