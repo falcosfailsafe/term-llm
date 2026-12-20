@@ -1,0 +1,36 @@
+# Trusted devices only: clients can spend units and control all runtimes.
+# Use a 0600 file or, for UI import, replace file with stored: colab-oauth.
+secrets:
+  colab-oauth:
+    format: json
+    file: /run/secrets/colab-token.json
+exchanges:
+  colab:
+    type: oauth2_refresh_token
+    secret: colab-oauth
+    token_url: https://oauth2.googleapis.com/token
+    allowed_origin: https://colab.research.google.com
+providers:
+  colab:
+    label: Google Colab
+    family: relay
+routes:
+  - name: colab
+    provider: colab
+    local_prefix: /colab/
+    upstream: https://colab.research.google.com
+    enabled: true
+    caller_auth:
+      header: Authorization
+      prefix: "Bearer "
+    set_headers:
+      Authorization:
+        exchange: colab
+        prefix: "Bearer "
+    allow:
+      - GET =/tun/m/ccu-info
+      - GET =/tun/m/assignments
+      - GET =/tun/m/assign
+      - POST =/tun/m/assign
+      - GET /tun/m/unassign/*
+      - POST /tun/m/unassign/*

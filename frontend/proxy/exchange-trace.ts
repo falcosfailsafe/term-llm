@@ -45,9 +45,18 @@ export function renderExchangeTestResult(
   dismiss.className = 'exchange-link-btn';
   header.append(dismiss);
 
+  if (exchange.type === 'oauth2_refresh_token') {
+    box.append(
+      header,
+      result.ok
+        ? traceRow('Refresh accepted', 'Test token discarded. API access was not tested.')
+        : traceRow('Refresh failed', result.error || 'No token was cached.', true),
+    );
+    return box;
+  }
   const ttl = exchange.assertion_lifetime_seconds ?? DEFAULT_LIFETIME_SECONDS;
-  const keyDesc = exchange.signing.key_field
-    ? `${exchange.secret} → ${exchange.signing.key_field}`
+  const keyDesc = exchange.signing?.key_field
+    ? `${exchange.secret} → ${exchange.signing?.key_field}`
     : `${exchange.secret} · PEM`;
 
   box.append(header);
@@ -87,13 +96,15 @@ export function renderLiveExchangeError(
 
   const header = el('div', el('strong', 'Last exchange error'));
   header.className = 'exchange-flex';
-  const keyDesc = exchange.signing.key_field
-    ? `${exchange.secret} → ${exchange.signing.key_field}`
+  const keyDesc = exchange.signing?.key_field
+    ? `${exchange.secret} → ${exchange.signing?.key_field}`
     : `${exchange.secret} · PEM`;
 
   box.append(
     header,
-    traceRow('Signing configuration', `${keyDesc} · RS256`),
+    exchange.type === 'oauth2_refresh_token'
+      ? traceRow('Refresh credential', exchange.secret)
+      : traceRow('Signing configuration', `${keyDesc} · RS256`),
     traceRow(
       'Token exchange failed',
       `${status.last_error ?? 'Exchange failed.'} No token is cached for client requests.`,

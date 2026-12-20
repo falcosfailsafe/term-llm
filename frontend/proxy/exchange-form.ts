@@ -39,7 +39,7 @@ export interface ExchangeFormOptions {
   context: UIContext;
   mode: 'create' | 'edit';
   existingName?: string;
-  existingConfig?: ProxyExchange;
+  existingConfig?: Extract<ProxyExchange, { type: 'oauth2_jwt_bearer' }>;
   template?: ExchangeTemplate;
   lockedOrigin?: string;
   embedded?: boolean;
@@ -75,7 +75,10 @@ export function exchangeForm(options: ExchangeFormOptions): HTMLFormElement {
   const adding = mode === 'create';
   const readonly = state.mode === 'file';
   const template = options.template ?? EXCHANGE_TEMPLATES[2];
-  const eligible = structuredSecrets(state);
+  // Refresh credentials are structured JSON too, but cannot sign JWTs.
+  const eligible = structuredSecrets(state).filter(
+    (secret) => secret.format === 'pem' || secret.key_fields?.length,
+  );
   const initialSecret = adding
     ? pickInitialSecret(eligible, template)
     : findSecret(state, existingConfig?.secret ?? '');

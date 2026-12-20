@@ -90,8 +90,8 @@ function buildFlow(
   const secretNote = !secret
     ? 'Missing secret'
     : secret.format === 'json'
-      ? exchange.signing.key_field
-        ? `JSON · ${exchange.signing.key_field}`
+      ? exchange.signing?.key_field
+        ? `JSON · ${exchange.signing?.key_field}`
         : 'JSON secret'
       : secret.format === 'pem'
         ? 'PEM · RSA private key'
@@ -121,7 +121,11 @@ function buildFlow(
     'div',
     tile('key', exchange.secret, secretNote, isStructuredSecret(secret) ? '' : 'bad'),
     connector(),
-    tile('swap', 'JWT bearer', urlHostname(exchange.token_url)),
+    tile(
+      'swap',
+      exchange.type === 'oauth2_refresh_token' ? 'Refresh token' : 'JWT bearer',
+      urlHostname(exchange.token_url),
+    ),
     connector(),
     tile('token', 'Access token', flowNote, dot === 'green' ? 'good' : dot === 'red' ? 'bad' : ''),
   );
@@ -276,14 +280,14 @@ export function exchangesView(
       emptyBody.push(
         el(
           'p',
-          'Configure an OAuth 2.0 JWT bearer exchange to turn a stored JSON service account or PEM private key into short-lived access tokens for relays.',
+          'Add a JWT bearer exchange here, or use Import configuration for a non-rotating OAuth refresh token.',
         ),
       );
       const hasSecrets = structuredSecrets(state).length > 0;
       if (!hasSecrets) {
         const hint = el(
           'p',
-          'Store a JSON service account or PEM private key under Secrets first, or open the template chooser to inspect settings.',
+          'Store a JSON credential or PEM private key under Secrets first, or open the template chooser to inspect settings.',
         );
         hint.className = 'provider-note';
         emptyBody.push(hint);
@@ -322,6 +326,11 @@ export function exchangesView(
     const entry = entries.find(([name]) => name === prefs.selected) ?? entries[0];
     if (!entry) return;
     const [name, exchange] = entry;
+    const refresh = exchange.type === 'oauth2_refresh_token';
+    const colab =
+      refresh &&
+      exchange.token_url === 'https://oauth2.googleapis.com/token' &&
+      exchange.allowed_origin === 'https://colab.research.google.com';
     const status = state.exchange_status?.[name];
     const summary = exchangeStatusSummary(status);
     const attached = relaysUsingExchange(state, name);
@@ -395,7 +404,11 @@ export function exchangesView(
       titleRow.replaceChildren(statusDot(current.dot, current.dotLabel), detailHeading, pill);
     }
     updateTitle();
-    const meta = el('p', el('span', 'OAuth 2.0 JWT bearer'), el('span', summary.meta));
+    const meta = el(
+      'p',
+      el('span', refresh ? 'OAuth 2.0 refresh token' : 'OAuth 2.0 JWT bearer'),
+      el('span', summary.meta),
+    );
     meta.className = 'provider-detail-meta';
     const headerRow = el('div', el('div', titleRow, meta));
     headerRow.className = 'exchange-flex exchange-detail-title';
@@ -411,8 +424,8 @@ export function exchangesView(
       const missing = el('span', 'Missing secret');
       missing.className = 'route-fact-missing';
       signingKeyValue.append(missing);
-    } else if (secret.format === 'json' && exchange.signing.key_field) {
-      signingKeyValue.append(el('code', `→ ${exchange.signing.key_field}`));
+    } else if (secret.format === 'json' && exchange.signing?.key_field) {
+      signingKeyValue.append(el('code', `→ ${exchange.signing?.key_field}`));
     } else if (secret.format === 'pem') {
       signingKeyValue.append(el('span', 'PEM'));
     } else if (!isStructuredSecret(secret)) {
@@ -442,25 +455,28 @@ export function exchangesView(
 
     const settingsHeader = el('div', el('h3', 'Exchange settings'));
     settingsHeader.className = 'provider-section-header';
-    if (!readonly) {
+    if (!readonly && !refresh) {
       settingsHeader.append(linkButton('Edit settings', () => activateProviderTab(pane, 'config')));
     }
     const settingsSection = el(
       'div',
       settingsHeader,
       factList([
-        ['Signing key', signingKeyValue],
+        [refresh ? 'Credential' : 'Signing key', signingKeyValue],
         [
           'Key ID (kid)',
-          exchange.signing.kid?.field ? el('code', exchange.signing.kid.field) : null,
+          exchange.signing?.kid?.field ? el('code', exchange.signing?.kid.field) : null,
         ],
-        ['Issuer (iss)', issuerNode],
-        ['Subject (sub)', exchange.claims.sub ? el('code', exchange.claims.sub) : null],
-        ['Audience (aud)', el('code', exchange.claims.aud)],
+        [refresh ? 'OAuth client ID' : 'Issuer (iss)', issuerNode],
+        ['Subject (sub)', exchange.claims?.sub ? el('code', exchange.claims?.sub) : null],
+        ['Audience (aud)', refresh ? null : el('code', exchange.claims.aud)],
         ['Token endpoint', el('code', exchange.token_url)],
         ['Scope', scopeNode],
         ['Allowed origin', el('code', exchange.allowed_origin)],
-        ['Signed assertion', `RS256 · ${formatLifetime(exchange.assertion_lifetime_seconds)}`],
+        [
+          'Signed assertion',
+          refresh ? null : `RS256 · ${formatLifetime(exchange.assertion_lifetime_seconds)}`,
+        ],
         ['Token cache', summary.cacheFact],
       ]),
     );
@@ -523,7 +539,9 @@ export function exchangesView(
       exchangeIcon('lock', 15),
       el(
         'small',
-        'Only allow trusted API paths. The proxy forwards upstream response bodies to clients.',
+        colab
+          ? 'Only approve trusted devices. Clients can spend compute units and access all active Colab runtimes.'
+          : 'Only allow trusted API paths. The proxy forwards upstream response bodies to clients.',
       ),
     );
     securityNote.className = 'exchange-inline';
@@ -544,32 +562,37 @@ export function exchangesView(
     const tabs: ProviderTab[] = [{ id: 'overview', label: 'Overview', panel: overviewPanel }];
 
     if (!readonly) {
-      const editForm = exchangeForm({
-        state,
-        api,
-        context,
-        mode: 'edit',
-        existingName: name,
-        existingConfig: exchange,
-        onDirtyChange: (isDirty) => {
-          dirty = isDirty;
-          pendingNotice.hidden = !isDirty;
-          syncOverviewTestButton(prefs.tab);
-        },
-        onSaved: async (savedName, changed) => {
-          const affectedCount = changed
-            ? affectedClientsForExchange(state, savedName).uniqueClients.length
-            : 0;
-          prefs.selected = savedName;
-          prefs.tab = 'overview';
-          await context.refresh(`exchange:${savedName}`);
-          context.announce(
-            affectedCount
-              ? `Saved exchange ${savedName}. Review ${affectedCount} paused ${affectedCount === 1 ? 'client' : 'clients'} under Providers → Access.`
-              : `Saved exchange ${savedName}.`,
-          );
-        },
-      });
+      const editForm = refresh
+        ? el(
+            'p',
+            'Use Import configuration to edit this exchange. The token endpoint and allowed origin must match the credential under Secrets. Changing scope or credentials requires fresh client approval.',
+          )
+        : exchangeForm({
+            state,
+            api,
+            context,
+            mode: 'edit',
+            existingName: name,
+            existingConfig: exchange,
+            onDirtyChange: (isDirty) => {
+              dirty = isDirty;
+              pendingNotice.hidden = !isDirty;
+              syncOverviewTestButton(prefs.tab);
+            },
+            onSaved: async (savedName, changed) => {
+              const affectedCount = changed
+                ? affectedClientsForExchange(state, savedName).uniqueClients.length
+                : 0;
+              prefs.selected = savedName;
+              prefs.tab = 'overview';
+              await context.refresh(`exchange:${savedName}`);
+              context.announce(
+                affectedCount
+                  ? `Saved exchange ${savedName}. Review ${affectedCount} paused ${affectedCount === 1 ? 'client' : 'clients'} under Providers → Access.`
+                  : `Saved exchange ${savedName}.`,
+              );
+            },
+          });
 
       const dangerZone = el('div');
       dangerZone.className = 'provider-danger-zone';
@@ -593,7 +616,7 @@ export function exchangesView(
         const deleteBtn = button('Delete exchange', () => {
           if (
             !window.confirm(
-              `Delete exchange ${name}? Signing secret ${exchange.secret} stays in Secrets. This cannot be undone.`,
+              `Delete exchange ${name}? Secret ${exchange.secret} stays in Secrets. This cannot be undone.`,
             )
           ) {
             return;
@@ -619,10 +642,7 @@ export function exchangesView(
         deleteBtn.className = 'danger';
         deleteBtn.setAttribute('aria-label', `Delete exchange ${name}`);
         dangerZone.append(
-          el(
-            'p',
-            `Removes ${name}. Signing secret ${exchange.secret} stays in Secrets. Can’t be undone.`,
-          ),
+          el('p', `Removes ${name}. Secret ${exchange.secret} stays in Secrets. Can’t be undone.`),
           deleteBtn,
         );
       }
@@ -677,7 +697,7 @@ export function exchangesView(
   // ----------------------------------------------------------- sidebar list
   const listCard = el('div');
   listCard.className = 'provider-list';
-  const groupTitle = el('h3', 'OAuth 2.0 · JWT bearer');
+  const groupTitle = el('h3', 'OAuth 2.0');
   groupTitle.className = 'provider-list-family';
   const itemsWrap = el('div');
   const emptyFilter = el('p', 'No matching exchanges.');
