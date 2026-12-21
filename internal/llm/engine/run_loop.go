@@ -162,7 +162,9 @@ func (e *Engine) runLoop(ctx context.Context, req core.Request, send corestream.
 		compaction.lifecycle.finish(cause)
 	}()
 	var recoveredToolWork bool
-	var recoveredToolCallIDs map[string]bool
+	// Tracks async call IDs of committed recovery batches within this run
+	// (surviving normal turn advances; assumes stable per-run explicit IDs).
+	var recoveredToolCalls map[string]core.RecoveredToolCallIdentity
 	var recoveredAtMessageCount = -1
 	var recoveryPriorErr error
 	var uncommittedStreamRetries int
@@ -210,7 +212,7 @@ func (e *Engine) runLoop(ctx context.Context, req core.Request, send corestream.
 			originalToolChoice: originalToolChoice, originalTools: &originalTools, forcedChoice: &forcedChoice,
 			turnCallback: turnCallback, responseCallback: responseCallback, snapshotCallback: snapshotCallback,
 			usageCheckpoint: usageCheckpoint,
-			compaction:      compaction, recoveredToolWork: &recoveredToolWork, recoveredToolCallIDs: &recoveredToolCallIDs,
+			compaction:      compaction, recoveredToolWork: &recoveredToolWork, recoveredToolCalls: &recoveredToolCalls,
 			recoveredAtMessageCount: &recoveredAtMessageCount, recoveryPriorErr: &recoveryPriorErr,
 			uncommittedStreamRetries: &uncommittedStreamRetries, uncommittedPriorErr: &uncommittedPriorErr,
 			activeSyncTools: &activeSyncTools, nextTurn: &nextTurn, providerInFlight: &providerInFlight,
