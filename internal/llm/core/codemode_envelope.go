@@ -33,14 +33,15 @@ type CodeModeEnvelope struct {
 	ActiveCellID         string                `json:"active_cell_id,omitempty"`
 }
 
-// CodeModeModelCalls removes argument bodies and Guardian command text from
-// provider status while leaving the original ChildCalls audit untouched.
+// CodeModeModelCalls removes private arguments, reviews and invocation timing
+// from provider status, leaving the original ChildCalls audit untouched.
 func CodeModeModelCalls(calls []CodeModeCallOutcome) []CodeModeCallOutcome {
 	projected := append([]CodeModeCallOutcome(nil), calls...)
 	for i := range projected {
 		projected[i].Arguments = nil
 		projected[i].ArgumentsOmitted = false
 		projected[i].GuardianReviews = nil
+		projected[i].DurationMs = 0
 	}
 	return projected
 }

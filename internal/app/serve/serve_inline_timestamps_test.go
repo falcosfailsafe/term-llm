@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 	"time"
@@ -8,6 +9,48 @@ import (
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/session"
 )
+
+func TestTranscriptReloadPreservesToolDurationsWithoutExposingResults(t *testing.T) {
+	srv, store, sess := newTranscriptHandlerServer(t)
+	ctx := context.Background()
+	for _, msg := range []core.Message{
+		core.UserText("run commands"),
+		{Role: core.RoleAssistant, ResponseID: "first", Parts: []core.Part{
+			{Type: core.PartToolCall, ToolCall: &core.ToolCall{ID: "call", Name: "shell"}},
+			{Type: core.PartToolCall, ToolCall: &core.ToolCall{ID: "wait", Name: "wait_script"}},
+		}},
+		{Role: core.RoleTool, ResponseID: "first", Parts: []core.Part{
+			{Type: core.PartToolResult, ToolResult: &core.ToolResult{ID: "wait", Name: "wait_script", DurationMs: 12250, IsError: true}},
+			{Type: core.PartToolResult, ToolResult: &core.ToolResult{ID: "call", Name: "shell", DurationMs: 3010, Content: "private output"}},
+		}},
+		core.UserText("again"),
+		{Role: core.RoleAssistant, ResponseID: "second", Parts: []core.Part{
+			{Type: core.PartToolCall, ToolCall: &core.ToolCall{ID: "call", Name: "shell"}},
+		}},
+		{Role: core.RoleTool, ResponseID: "second", Parts: []core.Part{
+			{Type: core.PartToolResult, ToolResult: &core.ToolResult{ID: "call", Name: "shell", DurationMs: 4700}},
+		}},
+	} {
+		if err := store.AddMessage(ctx, sess.ID, session.NewMessage(sess.ID, msg, -1)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saved, err := srv.selectedTranscriptStartupSideload(ctx, sess.ID)
+	if err != nil || saved == nil {
+		t.Fatalf("load saved transcript: %v", err)
+	}
+	messages := saved.Bodies.Messages
+	if len(messages) != 6 || len(messages[1].Parts) != 2 || len(messages[4].Parts) != 1 {
+		t.Fatalf("saved transcript = %#v", messages)
+	}
+	first, second := messages[1].Parts, messages[4].Parts
+	if first[0].DurationMs != 3010 || first[1].DurationMs != 12250 || !first[1].ToolError || second[0].DurationMs != 4700 {
+		t.Fatalf("saved tool calls = %+v, %+v", first, second)
+	}
+	if len(messages[2].Parts) != 1 || messages[2].Parts[0].ToolCallID != "wait" || len(messages[5].Parts) != 0 {
+		t.Fatalf("successful shell results must stay omitted: %+v, %+v", messages[2], messages[5])
+	}
+}
 
 func TestSessionMessageEntriesPreserveInlinePartTimestamps(t *testing.T) {
 	const start int64 = 1800000000000

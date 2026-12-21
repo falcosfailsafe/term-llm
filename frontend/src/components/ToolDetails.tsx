@@ -8,7 +8,7 @@ import type { MarkdownMediaResolver } from '../domain/markdown';
 import { CodeModeScript } from './CodeModeScript';
 import { Icon } from './Icon';
 import { Markdown } from './Markdown';
-import { SubagentIdentity } from './SubagentLinks';
+import { SubagentTargetDetails } from './SubagentLinks';
 import { ToolArguments } from './ToolArguments';
 import { openMediaGallery } from './transcript-media';
 
@@ -77,6 +77,7 @@ export function ToolDetails({
   codeMode,
   cellId,
   targets,
+  rowSessionId,
   resolveMedia,
   failureReason,
   textResult,
@@ -87,6 +88,8 @@ export function ToolDetails({
   codeMode: boolean;
   cellId?: string;
   targets: SubagentTarget[];
+  /** The child the row's own shortcut already opens. */
+  rowSessionId?: string;
   resolveMedia?: MarkdownMediaResolver;
   failureReason: string;
   textResult?: string;
@@ -96,6 +99,7 @@ export function ToolDetails({
   const store = useStore();
   return (
     <>
+      <SubagentTargetDetails targets={targets} rowSessionId={rowSessionId} />
       {cellId && <div class="tool-details-label">Cell: {cellId}</div>}
       {codeMode ? (
         <CodeModeScript raw={tool.arguments || ''} />
@@ -105,7 +109,6 @@ export function ToolDetails({
         <ToolArguments raw={tool.arguments || ''} />
       )}
       {media}
-      <SubagentIdentity targets={targets} />
       <AskUserAnswer answer={tool.askUserAnswer || ''} />
       {tool.guardianReviews?.map((review, index) => {
         const outcome = String(review.outcome || 'notice').toLowerCase();

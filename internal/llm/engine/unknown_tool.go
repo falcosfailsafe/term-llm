@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/term-llm/term-llm/internal/llm/core"
-	corestream "github.com/term-llm/term-llm/internal/llm/core/stream"
 )
 
 // InvalidToolArgsLoopError re-exports the typed loop-guard error for engine callers.
@@ -144,10 +143,10 @@ func (e *Engine) trackInvalidToolArgsLoop(c *engineTurnCompletion, batch asyncTo
 	return loopErr
 }
 
-func (e *Engine) rejectInvalidToolCallOutcome(ctx context.Context, call core.ToolCall, send corestream.Sender, debug bool) toolCallOutcome {
+func (e *Engine) rejectInvalidToolCallOutcome(ctx context.Context, call core.ToolCall, invocation *toolInvocation, debug bool) toolCallOutcome {
 	text := core.FormatInvalidToolArgumentsError(call.Name, call.InvalidArguments, "")
 	env.debugToolResult(debug, call.ID, call.Name, text)
-	sendToolExecEndFor(ctx, send, core.Event{
+	invocation.sendEnd(ctx, core.Event{
 		Type: core.EventToolExecEnd, ParentToolCallID: nestedParent(ctx), ToolCallID: call.ID,
 		ToolName: call.Name, ToolInfo: e.getToolPreview(call), ToolSuccess: false,
 		ToolOutput: scriptToolErrorOutput(ctx, call.Name, text),

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import type { ActivitySnapshot } from '../api/endpoints';
+import type { ActivitySnapshot, ScriptCell } from '../api/endpoints';
 import { useStore } from '../app/context';
 import {
   activityRows,
@@ -15,47 +15,10 @@ import type { Session } from '../domain/types';
 import { Icon } from './Icon';
 import { Overlay } from './Overlay';
 import { ActivityJobDetailView } from './ActivityJobDetailView';
+import { activityCount, ActivitySectionTitle, ActivityStateIcon } from './ActivityRowParts';
+import { ActivityScriptDetailView } from './ActivityScriptDetailView';
 import { ScriptCells } from './ScriptCells';
 import './activity.css';
-
-function LifecycleIcon({ name }: { name: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      stroke-width="1.75"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      aria-hidden="true"
-      focusable="false"
-    >
-      {name === 'running' ? (
-        <path d="M19.4 8a8 8 0 1 1-4-3.5" />
-      ) : name === 'error' ? (
-        <>
-          <path d="m10.3 4.9-7 12a2 2 0 0 0 1.7 3h14a2 2 0 0 0 1.7-3l-7-12a2 2 0 0 0-3.4 0Z" />
-          <path d="M12 9v4m0 3v.1" />
-        </>
-      ) : (
-        <>
-          <circle cx="12" cy="12" r="8" />
-          {name === 'queued' ? (
-            <path d="M12 7v5l3 2" />
-          ) : name === 'waiting' ? (
-            <path d="M9.5 9v6m5-6v6" />
-          ) : name === 'done' ? (
-            <path d="m8.5 12 2.5 2.5 4.5-5" />
-          ) : name === 'stopped' ? (
-            <rect x="9" y="9" width="6" height="6" rx=".8" />
-          ) : (
-            <path d="M10 9a2 2 0 1 1 3 1.7c-.8.4-1 1-1 1.8m0 3.5v.1" />
-          )}
-        </>
-      )}
-    </svg>
-  );
-}
 
 function TimeColumn({ time }: { time: ActivityTime }) {
   return (
@@ -110,15 +73,7 @@ function ActivityRoot({
 function RowContent({ row }: { row: ActivityRow }) {
   return (
     <>
-      <span
-        class="activity-state"
-        data-tone={row.state.tone}
-        data-icon={row.state.icon}
-        role="img"
-        aria-label={row.state.label}
-      >
-        <LifecycleIcon name={row.state.icon} />
-      </span>
+      <ActivityStateIcon state={row.state} />
       <span class="activity-copy">
         <span class="activity-label">
           {row.agent && !row.title ? <span class="activity-agent">{row.agent}</span> : row.title}
@@ -133,36 +88,18 @@ function RowContent({ row }: { row: ActivityRow }) {
         <span class="visually-hidden">{row.kind === 'job' ? 'Job run' : 'Agent'}</span>
       </span>
       {row.time && <TimeColumn time={row.time} />}
-      <span class="activity-chevron" aria-hidden="true">
-        {(row.runId || row.sessionId) && <Icon name="chevron-right" />}
-      </span>
+      {(row.runId || row.sessionId) && (
+        <span class="activity-chevron" aria-hidden="true">
+          <Icon name="chevron-right" />
+        </span>
+      )}
     </>
   );
 }
 
-function SectionTitle({
-  title,
-  rows,
-  nested = false,
-}: {
-  title: string;
-  rows?: ActivityRow[];
-  nested?: boolean;
-}) {
-  const Heading = nested ? 'h4' : 'h3';
-  const active = rows?.filter((row) => row.active).length ?? 0;
-  const done = rows ? rows.length - active : 0;
-  return (
-    <Heading class="activity-section-title">
-      <span>{title}</span>
-      {(active > 0 || done > 0) && (
-        <span class="activity-section-count">
-          <span class="visually-hidden">, </span>
-          {[active && `${active} active`, done && `${done} done`].filter(Boolean).join(' · ')}
-        </span>
-      )}
-    </Heading>
-  );
+function countRows(rows: ActivityRow[]): string {
+  const active = rows.filter((row) => row.active).length;
+  return activityCount(active, rows.length - active);
 }
 
 const earlierLimit = 3;
@@ -193,7 +130,11 @@ function ActivityGroup({
       aria-label={jobSubgroup ? `Jobs, ${title}` : title}
       class={title === 'Earlier' ? 'activity-earlier' : undefined}
     >
-      <SectionTitle title={title} rows={showCount ? rows : undefined} nested={jobSubgroup} />
+      <ActivitySectionTitle
+        title={title}
+        count={showCount ? countRows(rows) : undefined}
+        nested={jobSubgroup}
+      />
       <div class="activity-rows">{visibleRows(rows, Boolean(onReveal)).map(renderRow)}</div>
       {remaining > 0 && (
         <button
@@ -202,6 +143,7 @@ function ActivityGroup({
           aria-label={`Show ${remaining} more earlier ${jobSubgroup ? 'jobs' : 'subagents'}`}
           onClick={() => onReveal?.(rows[earlierLimit])}
         >
+          <Icon name="chevron-down" />
           Show {remaining} more
         </button>
       )}
@@ -231,18 +173,21 @@ export function ActivitySheet({ onClose }: { onClose: () => void }) {
   const showRoot = session?.id === scope && !store.draftActive.value;
   const anchor = chat?.turn_started_at;
   const turnLabel = chat?.live && !chat.live.before_turn ? 'This turn' : 'Last turn';
-  const [selectedRun, setSelectedRun] = useState<{
+  // A detail belongs to the scope that opened it; a script keeps the state it was
+  // opened with until a newer roster snapshot arrives.
+  const [selected, setSelected] = useState<{
     scope: string;
-    runId: string;
     key: string;
+    runId?: string;
+    script?: { cell: ScriptCell; roster?: ScriptCell[] };
   } | null>(null);
-  const run = selectedRun?.scope === scope ? selectedRun : null;
+  const detail = selected?.scope === scope ? selected : null;
   const [expanded, setExpanded] = useState<Partial<Record<ActivityRow['kind'], string>>>({});
   const expansionKey = `${scope}:${anchor}`;
   const focusRows = useRef(new Map<string, HTMLElement>());
   const pendingFocus = useRef('');
   useLayoutEffect(() => {
-    if (!run && pendingFocus.current) {
+    if (!detail && pendingFocus.current) {
       focusRows.current.get(pendingFocus.current)?.focus();
       pendingFocus.current = '';
     }
@@ -268,12 +213,12 @@ export function ActivitySheet({ onClose }: { onClose: () => void }) {
   const activityStale = childStore.activityStale.value;
   const uncertain = activityUncertain(scopedSnapshot, activityStale);
   const ticking =
-    !run &&
+    !detail &&
     (chatTime?.advancing === true ||
       displayedAgents.some((row) => row.time?.advancing) ||
       displayedJobs.some((row) => row.time?.advancing));
   const refreshAt =
-    run || ticking
+    detail || ticking
       ? Infinity
       : Math.min(nextEndRefresh(displayedAgents, now), nextEndRefresh(displayedJobs, now));
   useEffect(() => {
@@ -319,11 +264,12 @@ export function ActivitySheet({ onClose }: { onClose: () => void }) {
     if (session) void store.selectSession(session);
     else void store.resolveAndSelectSession(id, false, { newChatOnMiss: false });
   };
+  const bindFocus = (key: string, element: HTMLElement | null) => {
+    if (element) focusRows.current.set(key, element);
+    else focusRows.current.delete(key);
+  };
   const renderRow = (row: ActivityRow) => {
-    const bind = (element: HTMLElement | null) => {
-      if (element) focusRows.current.set(row.key, element);
-      else focusRows.current.delete(row.key);
-    };
+    const bind = (element: HTMLElement | null) => bindFocus(row.key, element);
     return row.runId || row.sessionId ? (
       <button
         type="button"
@@ -332,7 +278,7 @@ export function ActivitySheet({ onClose }: { onClose: () => void }) {
         ref={bind}
         onClick={() =>
           row.runId
-            ? setSelectedRun({ scope, runId: row.runId, key: row.key })
+            ? setSelected({ scope, runId: row.runId, key: row.key })
             : openSession(row.sessionId!)
         }
       >
@@ -344,18 +290,31 @@ export function ActivitySheet({ onClose }: { onClose: () => void }) {
       </div>
     );
   };
+  const back = () => {
+    pendingFocus.current = detail?.key || '';
+    setSelected(null);
+  };
+  const script = detail?.script;
   return (
     <Overlay title="Activity" className="activity-panel" onClose={onClose} focusContent={false}>
-      {run ? (
+      {detail?.runId ? (
         <ActivityJobDetailView
-          key={`${scope}:${run.runId}`}
+          key={`${scope}:${detail.runId}`}
           scope={scope}
-          runId={run.runId}
-          onBack={() => {
-            pendingFocus.current = run.key;
-            setSelectedRun(null);
-          }}
+          runId={detail.runId}
+          onBack={back}
           openSession={openSession}
+        />
+      ) : script ? (
+        <ActivityScriptDetailView
+          key={`${scope}:${script.cell.cell_id}`}
+          scope={scope}
+          cell={
+            (scriptRoster !== script.roster &&
+              scriptRoster?.find((cell) => cell.cell_id === script.cell.cell_id)) ||
+            script.cell
+          }
+          onBack={back}
         />
       ) : (
         <>
@@ -386,9 +345,9 @@ export function ActivitySheet({ onClose }: { onClose: () => void }) {
             ) : (
               (jobs.turn.length > 0 || jobs.earlier.length > 0) && (
                 <section aria-label="Jobs">
-                  <SectionTitle
+                  <ActivitySectionTitle
                     title="Jobs"
-                    rows={uncertain ? undefined : [...jobs.turn, ...jobs.earlier]}
+                    count={uncertain ? undefined : countRows([...jobs.turn, ...jobs.earlier])}
                   />
                   <ActivityGroup
                     title={turnLabel}
@@ -406,10 +365,22 @@ export function ActivitySheet({ onClose }: { onClose: () => void }) {
                 </section>
               )
             )}
+            {!!scriptRoster?.length && (
+              <ScriptCells
+                key={scope}
+                sessionId={scope}
+                roster={scriptRoster}
+                onOpen={(cell) =>
+                  setSelected({
+                    scope,
+                    key: `script:${cell.cell_id}`,
+                    script: { cell, roster: scriptRoster },
+                  })
+                }
+                openerRef={(id, element) => bindFocus(`script:${id}`, element)}
+              />
+            )}
           </div>
-          {!!scriptRoster?.length && (
-            <ScriptCells key={scope} sessionId={scope} roster={scriptRoster} />
-          )}
           {!rows.length && !scriptRoster?.length && (
             <p class="activity-notice">
               {uncertain
@@ -424,17 +395,6 @@ export function ActivitySheet({ onClose }: { onClose: () => void }) {
           )}
           {scopedSnapshot?.agents_availability === 'unavailable' && (
             <p class="activity-notice">Agent activity is unavailable.</p>
-          )}
-          {scopedSnapshot?.jobs_availability === 'unavailable' &&
-            Boolean(scopedSnapshot.jobs?.length || scopedSnapshot.jobs_partial) && (
-              <p class="activity-notice">
-                Job activity is unavailable. Agent activity is still shown.
-              </p>
-            )}
-          {(scopedSnapshot?.agents_partial || scopedSnapshot?.jobs_partial) && (
-            <p class="activity-notice">
-              This is a bounded snapshot; some related activity may not be included.
-            </p>
           )}
         </>
       )}

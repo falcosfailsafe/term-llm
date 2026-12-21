@@ -876,12 +876,10 @@
   transition: transform 0.14s ease;
 }
 
-.tool-toggle[aria-expanded='true'] .tool-arrow,
 .tool-group-toggle[aria-expanded='true'] .tool-arrow {
   color: var(--text);
 }
 
-.tool-toggle[aria-expanded='true'] .tool-arrow svg,
 .tool-group-toggle[aria-expanded='true'] .tool-arrow svg {
   transform: rotate(90deg);
 }
@@ -900,7 +898,7 @@
 }
 
 .tool-summary,
-.script-tool-label {
+.tool-group-summary {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -922,55 +920,6 @@
   color: var(--accent-red, #ef4444);
 }
 
-.script-tool > .tool-card > .tool-toggle {
-  gap: 0.35rem;
-}
-
-.script-tool-title {
-  display: contents;
-}
-
-.script-tool-name {
-  color: var(--text-muted);
-  flex: none;
-}
-
-.script-tool-id {
-  flex: none;
-  max-width: 9ch;
-}
-
-.script-tool-source {
-  unicode-bidi: isolate;
-}
-
-.script-tool-status {
-  max-width: 18ch;
-  overflow-wrap: anywhere;
-}
-
-.script-tool-in-flight {
-  margin: 0;
-  max-width: 8ch;
-  flex-shrink: 1;
-}
-
-.script-tool-pending-dot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  margin-inline-end: 0.35rem;
-  border-radius: 50%;
-  background: var(--accent-amber);
-  animation: streaming-status-pulse 1.4s ease-in-out infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .script-tool-pending-dot {
-    animation: none;
-  }
-}
-
 .tool-elapsed {
   display: inline-block;
   min-inline-size: 6ch;
@@ -979,7 +928,7 @@
 }
 
 .tool-progress {
-  padding: 0 0.75rem 0.58rem;
+  margin-bottom: 0.3rem;
   color: var(--text-muted);
   font-size: 0.78rem;
   line-height: 1.35;
@@ -987,31 +936,53 @@
   overflow-wrap: anywhere;
 }
 
-/* Delegated rows: assignment first, real template/model/progress beneath. */
-.subagent-row {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.subagent-row-copy {
-  flex: 1;
-  min-width: 0;
-}
-
-.subagent-row-title {
-  color: var(--text);
+.subagent-identity {
+  margin-bottom: 0.3rem;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  overflow-wrap: anywhere;
 }
 
 .subagent-link {
   color: var(--link);
 }
 
+/* A lifecycle row's child shortcut is the toggle's sibling, never inside it.
+   The toggle spans the row as a subgrid that leaves the shortcut's column
+   empty, so the shortcut sits just before the status while the rest of the
+   row, status included, still expands it. */
+.tool-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+}
+
+.tool-row > .tool-toggle {
+  grid-area: 1 / 1 / 2 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+}
+
+.tool-row > .tool-toggle > .tool-status {
+  grid-column: 4;
+}
+
+.tool-row > .subagent-link {
+  grid-area: 1 / 3;
+  align-self: center;
+  display: flex;
+  padding: 0.375rem;
+}
+
+.tool-row > .subagent-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .tool-progress-quiet {
   color: color-mix(in srgb, var(--text-muted) 72%, transparent);
 }
 
-.tool-progress-quiet:not(:empty)::before {
+.tool-progress > span + .tool-progress-quiet:not(:empty)::before {
   content: ' · ';
 }
 
@@ -1074,16 +1045,10 @@
 
 .tool-group-summary {
   font-weight: 600;
-  min-width: 0;
 }
 
 .tool-group-details {
-  display: none;
   padding: 0.15rem 0;
-}
-
-.tool-group-details.open {
-  display: block;
 }
 
 .tool-group-entry {

@@ -360,7 +360,9 @@ func (c *nestedCell) Call(ctx context.Context, name string, args json.RawMessage
 			return nil, c.failure(call, err.Code, err.Outcome, err.Error())
 		}
 	}
-	c.record(core.CodeModeCallOutcome{ID: call.ID, Name: name, Status: "executing", Outcome: "outcome_unknown", GuardianReviews: outcome.output.GuardianReviews})
+	audit.GuardianReviews = outcome.output.GuardianReviews
+	audit.DurationMs = outcome.durationMs
+	c.record(audit)
 	if outcome.err != nil {
 		var clientErr *core.ClientToolError
 		if errors.As(outcome.err, &clientErr) {
@@ -436,6 +438,9 @@ func (c *nestedCell) record(o core.CodeModeCallOutcome) {
 			}
 			if len(o.GuardianReviews) == 0 {
 				o.GuardianReviews = previous.GuardianReviews
+			}
+			if o.DurationMs == 0 {
+				o.DurationMs = previous.DurationMs
 			}
 			c.outcomes[i] = o
 			return

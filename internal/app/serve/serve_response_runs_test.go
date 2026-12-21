@@ -916,6 +916,45 @@ func TestAppendResponseRunEventIncludesToolTiming(t *testing.T) {
 	}
 }
 
+func TestResponseToolEndPrefersInvocationTimeToQueueTime(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		start    bool
+		duration time.Duration
+	}{
+		{"queued", true, 3200 * time.Millisecond},
+		{"sub-millisecond", true, time.Microsecond},
+		{"missing start", false, 1200 * time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := newResponseRun("resp_tool_timing", "sess_test", "", "mock", time.Now().Unix(), func() {})
+			server := &serveServer{}
+			state := newResponseRunStreamState("mock", "")
+			call := &core.ToolCall{ID: "wait", Name: "wait_agent"}
+			if err := server.appendResponseRunEvent(nil, run, state, core.Event{Type: core.EventToolCall, Tool: call}); err != nil {
+				t.Fatal(err)
+			}
+			if tc.start {
+				state.toolStartedAt = map[string]int64{call.ID: time.Now().Add(-time.Minute).UnixMilli()}
+			}
+			if err := server.appendResponseRunEvent(nil, run, state, core.Event{
+				Type: core.EventToolExecEnd, ToolCallID: call.ID, ToolName: call.Name, ToolSuccess: true, ToolDuration: tc.duration,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			var ended map[string]any
+			if err := json.Unmarshal(run.events[len(run.events)-1].Data, &ended); err != nil {
+				t.Fatal(err)
+			}
+			messages := run.recoveryPayloadLocked()["messages"].([]map[string]any)
+			recovered := messages[0]["tools"].([]map[string]any)[0]
+			if ended["duration_ms"] != float64(tc.duration.Milliseconds()) || recovered["durationMs"] != tc.duration.Milliseconds() {
+				t.Fatalf("terminal timing = %v; recovered = %v", ended, recovered)
+			}
+		})
+	}
+}
+
 func TestAppendResponseRunEventEmitsPhase(t *testing.T) {
 	run := newResponseRun("resp_phase", "sess_test", "", "mock", time.Now().Unix(), func() {})
 	server := &serveServer{}

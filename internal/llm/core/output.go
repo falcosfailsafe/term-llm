@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // Diff operation identifiers for structured diff rendering.
@@ -211,6 +212,7 @@ func TextOutput(s string) ToolOutput {
 // ToolResult is the output from executing a tool call.
 type ToolResult struct {
 	ChildCalls      []CodeModeCallOutcome `json:"child_calls,omitempty"`   // Audit/display only.
+	DurationMs      int64                 `json:"duration_ms,omitempty"`   // Display-only elapsed invocation time; zero means unavailable or sub-millisecond.
 	PreserveJSON    bool                  `json:"preserve_json,omitempty"` // Persisted format guard, never an executable grant.
 	RecallOutput    bool                  `json:"recall_output,omitempty"` // Omit this result's body from compaction inputs.
 	ID              string
@@ -315,6 +317,7 @@ type Event struct {
 	ToolInfo                   string          // For EventToolExecStart/End: additional info (e.g., URL being fetched)
 	ToolArgs                   json.RawMessage // For EventToolExecStart: raw args JSON
 	ToolSuccess                bool            // For EventToolExecEnd: whether tool execution succeeded
+	ToolDuration               time.Duration   `json:"-"` // For EventToolExecEnd: measured invocation time, zero if unavailable
 	ToolOutput                 string          // For EventToolExecEnd: the tool's text content
 	ToolDiffs                  []DiffData      // For EventToolExecEnd: structured diffs from edit tools
 	ToolFileChanges            []FileChange    // Persisted attributed changes

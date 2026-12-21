@@ -313,10 +313,11 @@ func (r *responseRun) applyRecoveryResponseToolExecEnd(event string, payload map
 					group.Tools[i].StartedAt = startedAt
 				}
 				group.Tools[i].EndedAt = responseRunInt64Value(payload["ended_at"], 0)
-				group.Tools[i].DurationMs = responseRunInt64Value(payload["duration_ms"], 0)
-				if group.Tools[i].DurationMs == 0 && group.Tools[i].StartedAt > 0 && group.Tools[i].EndedAt >= group.Tools[i].StartedAt {
-					group.Tools[i].DurationMs = group.Tools[i].EndedAt - group.Tools[i].StartedAt
+				var fallback int64
+				if group.Tools[i].StartedAt > 0 && group.Tools[i].EndedAt >= group.Tools[i].StartedAt {
+					fallback = group.Tools[i].EndedAt - group.Tools[i].StartedAt
 				}
+				group.Tools[i].DurationMs = responseRunInt64Value(payload["duration_ms"], fallback)
 				if succeeded {
 					group.Tools[i].Status = "done"
 					group.Tools[i].ResultStatus = "success"

@@ -25,6 +25,7 @@ type sessionMessagePartEntry struct {
 	ToolArgs            string                          `json:"tool_arguments,omitempty"`
 	ToolCallID          string                          `json:"tool_call_id,omitempty"`
 	ToolStatus          string                          `json:"tool_status,omitempty"`
+	DurationMs          int64                           `json:"duration_ms,omitempty"`
 	AskUserSummary      string                          `json:"ask_user_summary,omitempty"`
 	ImageURL            string                          `json:"image_url,omitempty"`
 	Images              []string                        `json:"images,omitempty"`
@@ -43,4 +44,26 @@ type sessionMessagePartEntry struct {
 	Height              int                             `json:"height,omitempty"`
 	ContentParts        []map[string]any                `json:"content_parts,omitempty"`       // ordered text+image parts; frontend prefers this over legacy images
 	ParentToolCallID    string                          `json:"parent_tool_call_id,omitempty"` // enclosing code_mode call ID for child tool entries
+}
+
+// Tool IDs may repeat across responses. Project measured time onto the call
+// because successful results without display content are omitted from history.
+type toolInvocationKey struct{ responseID, callID string }
+
+func appendSessionMessageToolCallPart(entry *sessionMessageEntry, p core.Part, index sessionMessageProjectionIndex) {
+	if p.ToolCall != nil {
+		pe := sessionMessagePartEntry{
+			Type:            "tool_call",
+			CreatedAt:       p.CreatedAt,
+			ToolName:        p.ToolCall.Name,
+			ToolCallID:      p.ToolCall.ID,
+			ToolError:       index.failedToolCalls[p.ToolCall.ID],
+			DurationMs:      index.toolDurations[toolInvocationKey{entry.ResponseID, p.ToolCall.ID}],
+			GuardianReviews: append([]core.GuardianReview(nil), index.guardianReviewsByCall[p.ToolCall.ID]...),
+		}
+		if len(p.ToolCall.Arguments) > 0 {
+			pe.ToolArgs = string(p.ToolCall.Arguments)
+		}
+		entry.Parts = append(entry.Parts, pe)
+	}
 }

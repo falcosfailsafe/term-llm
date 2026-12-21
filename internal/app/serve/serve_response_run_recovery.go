@@ -502,13 +502,11 @@ func (r *responseRun) recoveryToolPayloadLocked(tool responseRunRecoveryTool) ma
 	}
 	if tool.StartedAt > 0 {
 		toolEntry["startedAt"] = tool.StartedAt
-		durationMs := tool.DurationMs
-		if durationMs == 0 && tool.EndedAt > 0 {
-			durationMs = max(int64(0), tool.EndedAt-tool.StartedAt)
-		} else if durationMs == 0 && tool.Status == "running" {
-			durationMs = max(int64(0), time.Now().UnixMilli()-tool.StartedAt)
-		}
-		toolEntry["durationMs"] = durationMs
+	}
+	if tool.Status == "running" && tool.StartedAt > 0 {
+		toolEntry["durationMs"] = max(int64(0), time.Now().UnixMilli()-tool.StartedAt)
+	} else if tool.DurationMs > 0 || tool.StartedAt > 0 {
+		toolEntry["durationMs"] = tool.DurationMs
 	}
 	if tool.EndedAt > 0 {
 		toolEntry["endedAt"] = tool.EndedAt

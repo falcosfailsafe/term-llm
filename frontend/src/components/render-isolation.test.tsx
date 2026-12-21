@@ -209,7 +209,7 @@ describe('render isolation', () => {
     for (const id of ['u1', 'a1', 't1']) expect(counts.count(`MessageRow:${id}`)).toBe(0);
   });
 
-  it('updates only the affected pending script card when roster labels change', async () => {
+  it('updates only the affected pending script row when roster labels change', async () => {
     const store = createStore();
     store.sessions.value = [
       testSession({
@@ -254,12 +254,12 @@ describe('render isolation', () => {
         <Transcript />
       </StoreContext.Provider>,
     );
-    expect(screen.getByText('Initial label')).toBeVisible();
+    expect(screen.getByText('s0001 · Initial label')).toBeVisible();
     counts.clear();
     await act(() => poll('Initial label', 2));
     expect(counts.count('Tool')).toBe(0);
     await act(() => poll('Updated label', 3));
-    expect(screen.getByText('Updated label')).toBeVisible();
+    expect(screen.getByText('s0001 · Updated label')).toBeVisible();
     expect(counts.count('Tool')).toBe(1);
     expect(counts.count('MessageRow:completed-script')).toBe(0);
     expect(counts.count('MessageRow:pending-script')).toBe(0);

@@ -3,6 +3,8 @@ import {
   codeModeDisplayTool,
   createScriptIndex,
   readCodeModeReceipt,
+  scriptCellRecord,
+  scriptElapsed,
   scriptTitle,
 } from './code-mode';
 import type { Message, ToolCall } from './types';
@@ -191,7 +193,9 @@ it('parses immutable receipts and arguments once, and reuses unaffected script r
   try {
     const first = index([spawnRow, waitRow]);
     expect(first.get(waitRow.tools!)?.get(wait)?.pendingCellId).toBeUndefined();
-    expect(scriptTitle(spawn, '', readCodeModeReceipt(spawn)?.envelope).preview).toBe('text(42)');
+    expect(scriptTitle(spawn, '', readCodeModeReceipt(spawn)?.envelope).summary).toBe(
+      's0001 · text(42)',
+    );
     const next = index([spawnRow, group({ ...wait })]);
     expect(next.get(spawnRow.tools!)).toBe(first.get(spawnRow.tools!));
     expect(parse.mock.calls.filter(([raw]) => raw === spawn.arguments)).toHaveLength(1);
@@ -205,4 +209,103 @@ it('parses immutable receipts and arguments once, and reuses unaffected script r
   } finally {
     parse.mockRestore();
   }
+});
+
+describe('script cell record', () => {
+  const receipt = (id: string, cell: string, extra: Record<string, unknown> = {}) =>
+    JSON.stringify({ tool_call_id: id, cell_id: cell, state_committed: false, ...extra });
+  const call = (
+    id: string,
+    name: string,
+    cell: string,
+    parts: ToolCall['contentParts'] = [],
+    extra: Record<string, unknown> = {},
+  ): ToolCall => ({
+    id,
+    name,
+    status: 'done',
+    arguments: JSON.stringify(
+      name === 'spawn_script' ? { code: `text(${JSON.stringify(id)})` } : { cell_id: cell },
+    ),
+    contentParts: [...(parts || []), { type: 'text', text: receipt(id, cell, extra) }],
+  });
+  const rows = (...tools: ToolCall[]): Message[] =>
+    tools.map((tool) => ({
+      id: tool.id,
+      role: 'tool-group',
+      content: '',
+      created: 1,
+      tools: [tool],
+    }));
+
+  it('joins one cell’s source and delivered output without receipts or unrelated calls', () => {
+    const text = (value: string) => ({ type: 'text' as const, text: value });
+    const messages = rows(
+      call('spawn', 'spawn_script', 's3k9x', [text('one\n')], { status: 'yielded' }),
+      call('other', 'spawn_script', 's0002', [text('unrelated')]),
+      call('wait', 'wait_script', 's3k9x', [
+        text('two'),
+        { type: 'image', url: '/frame.png' },
+        text('\nthree'),
+      ]),
+      call('wait-other', 'wait_script', 's0002', [text('unrelated wait')]),
+      // A receipt naming another call is not evidence for this one.
+      { ...call('wait', 'wait_script', 's3k9x', [text('forged')]), id: 'forged' },
+      { ...call('nested', 'wait_script', 's3k9x', [text('nested')]), parentToolCallId: 'spawn' },
+    );
+    const record = scriptCellRecord(messages, 's3k9x');
+    expect(record.spawn?.id).toBe('spawn');
+    expect(record.source).toBe('text("spawn")');
+    expect(record.output).toEqual([
+      text('one\ntwo'),
+      { type: 'image', url: '/frame.png' },
+      text('\nthree'),
+    ]);
+    expect(JSON.stringify(record.output)).not.toMatch(/cell_id|unrelated|forged|nested/);
+    expect(record).toMatchObject({ error: '', truncated: false });
+  });
+
+  it('correlates a live spawn by call ID before its receipt, never by label', () => {
+    const live = (id: string): ToolCall => ({
+      id,
+      name: 'spawn_script',
+      status: 'running',
+      arguments: JSON.stringify({ code: `await sleep(${id.length})`, label: 'Check transfer' }),
+    });
+    // Some providers reuse call IDs across responses; a receipt for another cell never matches.
+    const reused = call('call_live', 'spawn_script', 's0001', [{ type: 'text', text: 'first' }]);
+    const messages = rows(reused, live('call_live'), live('call_other'));
+    const record = scriptCellRecord(messages, 's3k9x', 'call_live');
+    expect(record.spawn).toBe(messages[1].tools![0]);
+    expect(record).toMatchObject({ source: 'await sleep(9)', output: [] });
+    expect(scriptCellRecord(messages, 's3k9x').spawn).toBeUndefined();
+    expect(scriptCellRecord(messages, 's0001', 'call_live').spawn).toBe(reused);
+  });
+
+  it('starts at the latest spawn of a reused ID and keeps its error and truncation', () => {
+    const messages = rows(
+      call('old', 'spawn_script', 's3k9x', [{ type: 'text', text: 'stale' }]),
+      call('new', 'spawn_script', 's3k9x', [{ type: 'text', text: 'fresh ' }]),
+      call('wait', 'wait_script', 's3k9x', [{ type: 'text', text: 'partial' }], {
+        status: 'failed',
+        error: 'boom',
+        output_truncated: true,
+      }),
+    );
+    expect(scriptCellRecord(messages, 's3k9x')).toMatchObject({
+      spawn: messages[1].tools![0],
+      output: [{ type: 'text', text: 'fresh partial' }],
+      error: 'boom',
+      truncated: true,
+    });
+  });
+});
+
+it('hides sub-second and invalid cell ages in scriptElapsed while preserving >=1s formatting', () => {
+  for (const value of [undefined, null, '1000', Number.NaN, -1, 0, 499, 500, 999]) {
+    expect(scriptElapsed(value)).toBe('');
+  }
+  expect(scriptElapsed(1_000)).toBe('1s');
+  expect(scriptElapsed(59_500)).toBe('1m');
+  expect(scriptElapsed(140_606)).toBe('2m21s');
 });

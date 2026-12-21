@@ -124,15 +124,6 @@ describe('running conversation status styles', () => {
     );
   });
 
-  it('pulses the pending script dot with the same reduced-motion opt-out', () => {
-    expect(appCSS).toMatch(
-      /\.script-tool-pending-dot\s*\{[^}]*animation: streaming-status-pulse 1\.4s ease-in-out infinite;/,
-    );
-    expect(appCSS).toMatch(
-      /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.script-tool-pending-dot\s*\{[^}]*animation: none;/,
-    );
-  });
-
   it('pulses only the status dot, and only its opacity', () => {
     const start = preactOverrides.indexOf('.streaming-indicator {');
     const end = preactOverrides.indexOf('/* Modal and secondary surfaces */', start);

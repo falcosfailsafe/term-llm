@@ -20,6 +20,7 @@ type CodeModeCallOutcome struct {
 	Status           string           `json:"status"`
 	Outcome          string           `json:"outcome"`
 	Error            string           `json:"error,omitempty"`
+	DurationMs       int64            `json:"duration_ms,omitempty"` // Audit/display only.
 	IsError          bool             `json:"isError,omitempty"`
 	GuardianReviews  []GuardianReview `json:"guardian_reviews,omitempty"`
 }

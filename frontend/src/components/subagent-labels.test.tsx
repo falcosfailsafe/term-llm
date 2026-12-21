@@ -91,15 +91,25 @@ describe('subagent assignments', () => {
     );
     const { container } = mount(store);
     const card = container.querySelector('.tool-group-card') as HTMLElement;
-    expect(card).toHaveTextContent('Waiting for 2 subagents');
-    const links = within(card).getAllByRole('button', { name: /^Open subagent: / });
+    expect(card).not.toHaveTextContent('2 subagents');
+    await userEvent.click(within(card).getByRole('button', { name: /2 tool calls/ }));
+    const row = within(card).getByRole('button', { name: /^wait_agent/ });
+    expect(row.querySelector('.tool-summary')).toHaveTextContent('2 subagents · Completion watch');
+    expect(row).toHaveAttribute('aria-expanded', 'false');
+    expect(
+      within(card).queryByRole('button', { name: /^Open subagent: / }),
+    ).not.toBeInTheDocument();
+    for (const hidden of ['ak7m4', 'ap9x2', ID_A, ID_B, 'Review cancellation races']) {
+      expect(card).not.toHaveTextContent(hidden);
+    }
+    await userEvent.click(row);
+    const links = await within(card).findAllByRole('button', { name: /^Open subagent: / });
     expect(links.map((link) => link.textContent)).toEqual([
       'Review cancellation races',
       'Test wake delivery after restart',
     ]);
-    for (const hidden of ['ak7m4', 'ap9x2', ID_A, ID_B, 'Open subagent 1']) {
-      expect(card).not.toHaveTextContent(hidden);
-    }
+    expect(card.querySelector('.subagent-identity')).toHaveTextContent(ID_B);
+    expect(card).not.toHaveTextContent('foreign');
     await userEvent.click(links[0]);
     expect(store.resolveAndSelectSession).toHaveBeenCalledWith(ID_A, false, { prepend: false });
     store.dispose();
@@ -164,9 +174,18 @@ describe('subagent assignments', () => {
       ],
     );
     const { container } = mount(store);
-    const titles = [...container.querySelectorAll('.subagent-row-title')].map((n) => n.textContent);
+    expect(container).not.toHaveTextContent('Eric');
+    expect(screen.queryByRole('button', { name: /^Open subagent/ })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: /2 tool calls/ }));
+    const titles = [...container.querySelectorAll('.tool-summary')].map((n) => n.textContent);
     expect(titles).toEqual(['Eric · sol-high', 'Eric · sol-low']);
-    expect(container.querySelector('.subagent-row-meta')).toHaveTextContent('jarvis · sol-high');
+    // Each row's shortcut carries the same told-apart assignment as its summary.
+    const links = screen.getAllByRole('button', { name: /^Open subagent/ });
+    expect(links.map((link) => link.getAttribute('aria-label'))).toEqual([
+      'Open subagent: Eric · sol-high',
+      'Open subagent: Eric · sol-low',
+    ]);
+    expect(container.querySelector('.tool-progress')).toBeNull();
     expect(container).not.toHaveTextContent('secret instructions');
     expect(container).not.toHaveTextContent(ID_A);
     const tool = store.sessions.peek()[0].messages[0].tools!;
@@ -177,19 +196,20 @@ describe('subagent assignments', () => {
     // Nothing distinguishes the repeats: an ordinal does, never a summary or ID.
     const same = targets.map((target) => ({ ...target, model: '' }));
     expect(subagentTitles(same)).toEqual(['Eric (1)', 'Eric (2)']);
-    await userEvent.click(container.querySelector('.tool-group-toggle') as HTMLElement);
-    await userEvent.click(
-      container.querySelector('.tool-group-details .tool-toggle') as HTMLElement,
-    );
-    await waitFor(() => {
-      const details = container.querySelector('.subagent-identity');
-      expect(details).toHaveTextContent('ak7m4');
-      expect(details).toHaveTextContent(ID_A);
-    });
+    await userEvent.click(screen.getByRole('button', { name: /^spawn_agent.*Eric · sol-high/ }));
+    expect(container.querySelector('.tool-progress')).toHaveTextContent('jarvis');
+    expect(container.querySelector('.tool-progress')).not.toHaveTextContent('sol-high');
+    const details = (await screen.findByText(ID_A)).closest('.subagent-identity') as HTMLElement;
+    expect(details).toHaveTextContent(`ak7m4 · ${ID_A}`);
+    expect(within(details).queryByRole('button')).toBeNull();
+    expect(screen.getAllByRole('button', { name: /^Open subagent/ })).toEqual(links);
+    expect(container).not.toHaveTextContent(ID_B);
+    await userEvent.click(links[1]);
+    expect(store.resolveAndSelectSession).toHaveBeenCalledWith(ID_B, false, { prepend: false });
     store.dispose();
   });
 
-  it('projects cancel_agent history and shows a spawn before its child exists', () => {
+  it('links a saved cancel from its row and keeps its identity behind the standalone toggle', async () => {
     const [cancel] = convertServerMessages([
       {
         id: 1,
@@ -210,28 +230,49 @@ describe('subagent assignments', () => {
         ],
       },
     ] as never).flatMap((message) => message.tools || []);
-    expect(subagentTitles(subagentTargets(cancel, [child({})], 's1'))).toEqual(['Stopped work']);
+    const store = storeWith([cancel], [child({ label: 'New work' })]);
+    const { container } = mount(store);
+    const row = screen.getByRole('button', { name: /^cancel_agent/ });
+    expect(row.querySelector('.tool-summary')).toHaveTextContent('Stopped work');
+    expect(row.querySelector('.tool-status')).toHaveAttribute('aria-label', 'Complete');
+    expect(container).not.toHaveTextContent(ID_A);
+    await userEvent.click(screen.getByRole('button', { name: 'Open subagent: Stopped work' }));
+    expect(store.resolveAndSelectSession).toHaveBeenCalledWith(ID_A, false, { prepend: false });
+    expect(row).toHaveAttribute('aria-expanded', 'false');
+    await userEvent.click(row);
+    expect(await screen.findByText(ID_A)).toBeVisible();
+    expect(screen.getAllByRole('button', { name: /^Open subagent/ })).toHaveLength(1);
+    store.dispose();
+  });
 
+  it('shows a safe standalone spawn summary before its child exists', async () => {
     const store = storeWith(
       [
         {
           id: 'pending',
           name: 'spawn_agent',
           status: 'running',
-          arguments: '{"agent_name":"reviewer","prompt":"p","label":"Audit the queue"}',
+          arguments:
+            '{"agent_name":"reviewer","prompt":"private prompt","label":"Audit the queue"}',
         },
       ],
       [],
     );
     const { container } = mount(store);
-    expect(container.querySelector('.tool-summary')).toHaveTextContent('Audit the queue');
-    expect(container.querySelector('.subagent-row-meta')).toHaveTextContent('reviewer');
-    expect(container.querySelector('button[aria-label^="Open subagent"]')).toBeNull();
+    const row = screen.getByRole('button', { name: /^spawn_agent/ });
+    expect(row.querySelector('.tool-summary')).toHaveTextContent('Audit the queue');
+    expect(row.querySelector('.tool-status')).toHaveAttribute('aria-label', 'Running');
+    expect(row.querySelector('.tool-entry-icon')).not.toBeInTheDocument();
+    expect(container).not.toHaveTextContent('private prompt');
+    expect(container.querySelector('.tool-progress')).toBeNull();
+    await userEvent.click(row);
+    expect(container.querySelector('.tool-details .tool-progress')).toHaveTextContent('reviewer');
+    expect(screen.queryByRole('button', { name: /^Open subagent/ })).not.toBeInTheDocument();
     expect(container.querySelector('.subagent-identity')).toBeNull();
     store.dispose();
   });
 
-  it('renders hostile labels as plain text', () => {
+  it('renders hostile labels as plain text', async () => {
     const store = storeWith(
       [
         {
@@ -244,10 +285,255 @@ describe('subagent assignments', () => {
       [child({ parent_spawn_call_id: 'spawn' })],
     );
     const { container } = mount(store);
-    act(() => undefined);
+    expect(container.querySelector('.tool-summary')).toHaveTextContent('<img src=x');
+    expect(container.querySelector('.tool-summary b')).toBeNull();
+    const link = screen.getByRole('button', { name: /^Open subagent: <img/ });
+    expect(link).toHaveAttribute('title', link.getAttribute('aria-label'));
+    expect(link.textContent).toBe('');
     expect(container.querySelector('img[src="x"]')).toBeNull();
-    expect(container.querySelector('strong strong, .subagent-row-title b')).toBeNull();
-    expect(screen.getByRole('button', { name: /^Open subagent: <img/ })).toBeInTheDocument();
+    store.dispose();
+  });
+});
+
+describe('subagent row shortcuts', () => {
+  it('opens the child from a sibling of the row toggle, independently of disclosure', async () => {
+    const label = 'Check transcript layout';
+    const store = storeWith(
+      [
+        {
+          id: 'spawn',
+          name: 'spawn_agent',
+          status: 'done',
+          arguments: JSON.stringify({ agent_name: 'reviewer', prompt: 'private prompt', label }),
+          subagent: { childSessionId: ID_A, agentName: 'reviewer', label, handle: 'ak7m4' },
+        },
+      ],
+      [],
+    );
+    const { container } = mount(store);
+    const row = screen.getByRole('button', { name: /^spawn_agent/ });
+    const link = screen.getByRole('button', { name: `Open subagent: ${label}` });
+    // A real sibling control beside the row's status, which stays in the toggle.
+    expect(link).toHaveAttribute('title', `Open subagent: ${label}`);
+    expect(link.querySelector('[data-icon="arrow-up-right"]')).not.toBeNull();
+    expect(link.parentElement).toBe(row.parentElement);
+    expect(row.contains(link)).toBe(false);
+    expect(container.querySelector('button button')).toBeNull();
+    expect(row.querySelector('.tool-status')).toHaveAttribute('aria-label', 'Complete');
+    for (const hidden of [ID_A, 'ak7m4', 'private prompt']) {
+      expect(container).not.toHaveTextContent(hidden);
+    }
+
+    await userEvent.click(link);
+    expect(store.resolveAndSelectSession).toHaveBeenCalledOnce();
+    expect(store.resolveAndSelectSession).toHaveBeenCalledWith(ID_A, false, { prepend: false });
+    expect(row).toHaveAttribute('aria-expanded', 'false');
+
+    // The rest of the row, status included, still discloses its details:
+    // raw identity once, and no second action for the same child.
+    await userEvent.click(row.querySelector('.tool-status')!);
+    expect(row).toHaveAttribute('aria-expanded', 'true');
+    const identity = (await screen.findByText(ID_A)).closest('.subagent-identity') as HTMLElement;
+    expect(identity).toHaveTextContent(`ak7m4 · ${ID_A}`);
+    expect(within(identity).queryByRole('button')).toBeNull();
+    expect(screen.getAllByRole('button', { name: /^Open subagent/ })).toEqual([link]);
+    expect(store.resolveAndSelectSession).toHaveBeenCalledOnce();
+
+    // Keyboard: the shortcut is the next stop after the toggle and acts alone.
+    row.focus();
+    await userEvent.tab();
+    expect(link).toHaveFocus();
+    await userEvent.keyboard('{Enter}');
+    expect(store.resolveAndSelectSession).toHaveBeenCalledTimes(2);
+    expect(row).toHaveAttribute('aria-expanded', 'true');
+    await userEvent.tab({ shift: true });
+    expect(row).toHaveFocus();
+    await userEvent.keyboard('{Enter}');
+    expect(row).toHaveAttribute('aria-expanded', 'false');
+    expect(container).not.toHaveTextContent(ID_A);
+    expect(screen.getByRole('button', { name: /^Open subagent/ })).toBe(link);
+    expect(store.resolveAndSelectSession).toHaveBeenCalledTimes(2);
+    store.dispose();
+  });
+
+  it('links single-target waits, continues and cancels; multi-agent waits link in details', async () => {
+    const ID_C = '20261219-164301-0a1b2c3d4e5f6a7b';
+    const store = storeWith(
+      [
+        {
+          id: 'wait-one',
+          name: 'wait_agent',
+          status: 'done',
+          arguments: JSON.stringify({ agent_ids: [ID_A] }),
+          agentTargets: [{ agentId: ID_A, label: 'Review' }],
+        },
+        {
+          id: 'steer',
+          name: 'continue_agent',
+          status: 'done',
+          arguments: JSON.stringify({ agent_id: ID_A, instructions: 'private steering' }),
+          agentTargets: [{ agentId: ID_A, label: 'Review' }],
+        },
+        {
+          id: 'stop',
+          name: 'cancel_agent',
+          status: 'done',
+          arguments: JSON.stringify({ agent_id: ID_B }),
+          agentTargets: [{ agentId: ID_B, label: 'Verify' }],
+        },
+        {
+          // Only one of the two requested children has resolved so far.
+          id: 'wait-partial',
+          name: 'wait_agent',
+          status: 'running',
+          arguments: JSON.stringify({ agent_ids: ['ak7m4', ID_C] }),
+        },
+        {
+          id: 'wait-many',
+          name: 'wait_agent',
+          status: 'done',
+          arguments: JSON.stringify({ agent_ids: [ID_A, ID_B] }),
+          agentTargets: [
+            { agentId: ID_A, label: 'Eric' },
+            { agentId: ID_B, label: 'Eric' },
+          ],
+        },
+      ],
+      [
+        child({ session_id: ID_A, handle: 'ak7m4', label: 'Review', model: 'sol-high' }),
+        child({ session_id: ID_B, handle: 'ap9x2', label: 'Verify', model: 'sol-low' }),
+      ],
+    );
+    const { container } = mount(store);
+    const card = container.querySelector('.tool-group-card') as HTMLElement;
+    expect(within(card).getAllByRole('button')).toHaveLength(1);
+    await userEvent.click(within(card).getByRole('button', { name: /5 tool calls/ }));
+    const shortcut = (id: string) =>
+      container.querySelector(`[data-tool-id="${id}"] .tool-row > .subagent-link`);
+    expect(
+      [...container.querySelectorAll('.tool-row > .subagent-link')].map((link) => [
+        link.closest('[data-tool-id]')?.getAttribute('data-tool-id'),
+        link.getAttribute('aria-label'),
+      ]),
+    ).toEqual([
+      ['wait-one', 'Open subagent: Review'],
+      ['steer', 'Open subagent: Review'],
+      ['stop', 'Open subagent: Verify'],
+    ]);
+    expect(shortcut('wait-partial')).toBeNull();
+    expect(shortcut('wait-many')).toBeNull();
+    const summary = (id: string) =>
+      container.querySelector(`[data-tool-id="${id}"] .tool-summary`)?.textContent;
+    expect(summary('wait-one')).toBe('1 subagent');
+    expect(summary('wait-partial')).toBe('2 subagents');
+    expect(summary('wait-many')).toBe('2 subagents');
+    for (const hidden of [ID_A, ID_B, 'ak7m4', 'ap9x2', 'private steering']) {
+      expect(card).not.toHaveTextContent(hidden);
+    }
+    await userEvent.click(shortcut('stop') as HTMLElement);
+    expect(store.resolveAndSelectSession).toHaveBeenLastCalledWith(ID_B, false, {
+      prepend: false,
+    });
+
+    // Several requested children open individually, by told-apart name, from details.
+    for (const id of ['wait-partial', 'wait-many'])
+      await userEvent.click(
+        within(container.querySelector(`[data-tool-id="${id}"]`) as HTMLElement).getByRole(
+          'button',
+          { name: /^wait_agent/ },
+        ),
+      );
+    const detailLinks = async (id: string) => {
+      const identity = await waitFor(() => {
+        const node = container.querySelector(`[data-tool-id="${id}"] .subagent-identity`);
+        expect(node).not.toBeNull();
+        return node as HTMLElement;
+      });
+      return within(identity)
+        .getAllByRole('button', { name: /^Open subagent/ })
+        .map((link) => link.textContent);
+    };
+    expect(await detailLinks('wait-partial')).toEqual(['Review']);
+    expect(await detailLinks('wait-many')).toEqual(['Eric · sol-high', 'Eric · sol-low']);
+    const many = container.querySelector('[data-tool-id="wait-many"]') as HTMLElement;
+    await userEvent.click(
+      within(many).getByRole('button', { name: 'Open subagent: Eric · sol-low' }),
+    );
+    expect(store.resolveAndSelectSession).toHaveBeenLastCalledWith(ID_B, false, {
+      prepend: false,
+    });
+    // The unresolved child has no action or identity until it resolves.
+    expect(
+      container.querySelector('[data-tool-id="wait-partial"] .subagent-identity'),
+    ).not.toHaveTextContent(ID_C);
+    store.dispose();
+  });
+
+  it('adds a single-target wait shortcut in flight once its own child resolves', async () => {
+    const store = storeWith(
+      [
+        {
+          id: 'wait',
+          name: 'wait_agent',
+          status: 'running',
+          arguments: '{"agent_ids":["ak7m4"]}',
+        },
+      ],
+      [],
+    );
+    const { container } = mount(store);
+    const row = screen.getByRole('button', { name: /^wait_agent/ });
+    expect(row.querySelector('.tool-summary')).toHaveTextContent('1 subagent');
+    expect(screen.queryByRole('button', { name: /^Open subagent/ })).toBeNull();
+    act(() => {
+      store.childSessionStore.children.value = [
+        child({ session_id: 'foreign', parent_session_id: 'other', handle: 'ak7m4', label: 'X' }),
+      ];
+    });
+    expect(screen.queryByRole('button', { name: /^Open subagent/ })).toBeNull();
+    act(() => {
+      store.childSessionStore.children.value = [
+        ...store.childSessionStore.children.peek(),
+        child({ session_id: ID_A, handle: 'ak7m4', label: 'Review cancellation races' }),
+      ];
+    });
+    const link = screen.getByRole('button', { name: 'Open subagent: Review cancellation races' });
+    expect(screen.getByRole('button', { name: /^wait_agent/ })).toBe(row);
+    await userEvent.click(link);
+    expect(store.resolveAndSelectSession).toHaveBeenCalledWith(ID_A, false, { prepend: false });
+    expect(row).toHaveAttribute('aria-expanded', 'false');
+    expect(container).not.toHaveTextContent(/ak7m4|foreign/);
+    store.dispose();
+  });
+
+  it('links a spawn nested in a script once the script is open', async () => {
+    const store = storeWith(
+      [
+        {
+          id: 'cell',
+          name: 'spawn_script',
+          status: 'done',
+          arguments: JSON.stringify({ code: 'await tools.spawn_agent({})', label: 'Delegate' }),
+        },
+        {
+          id: 'nested-spawn',
+          name: 'spawn_agent',
+          status: 'done',
+          parentToolCallId: 'cell',
+          subagent: { childSessionId: ID_A, agentName: 'reviewer', label: 'Nested review' },
+        },
+      ],
+      [],
+    );
+    mount(store);
+    expect(screen.queryByRole('button', { name: /^Open subagent/ })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: /^spawn_script/ }));
+    const nested = screen.getByRole('button', { name: /^spawn_agent/ });
+    const link = screen.getByRole('button', { name: 'Open subagent: Nested review' });
+    expect(link.parentElement).toBe(nested.parentElement);
+    await userEvent.click(link);
+    expect(store.resolveAndSelectSession).toHaveBeenCalledWith(ID_A, false, { prepend: false });
+    expect(nested).toHaveAttribute('aria-expanded', 'false');
     store.dispose();
   });
 });

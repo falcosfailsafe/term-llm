@@ -22,15 +22,23 @@ const approvalMode = (value: unknown): ApprovalMode | undefined => {
 };
 const randomID = (prefix: string): string =>
   `${prefix}_${globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2)}`;
-const timestamp = (value: unknown): number => {
+const optionalTimestamp = (value: unknown): number | undefined => {
+  if (typeof value !== 'number' && typeof value !== 'string') return undefined;
   const numeric = Number(value);
-  if (Number.isFinite(numeric) && numeric > 0)
+  if (Number.isFinite(numeric)) {
+    if (numeric <= 0) return undefined;
     return numeric < 10_000_000_000 ? numeric * 1000 : numeric;
+  }
   const parsed = typeof value === 'string' ? Date.parse(value) : Number.NaN;
-  return Number.isFinite(parsed) ? parsed : Date.now();
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
 };
-const optionalTimestamp = (value: unknown): number | undefined =>
-  value == null || value === '' ? undefined : timestamp(value);
+const timestamp = (value: unknown): number => optionalTimestamp(value) ?? Date.now();
+const optionalDurationMs = (value: unknown): number | undefined => {
+  if (typeof value !== 'number' && typeof value !== 'string') return undefined;
+  if (typeof value === 'string' && !value.trim()) return undefined;
+  const numeric = Number(value);
+  return Number.isFinite(numeric) && numeric >= 0 ? numeric : undefined;
+};
 const text = (value: unknown): string =>
   typeof value === 'string' ? value : value == null ? '' : String(value);
 const record = (value: unknown): Record<string, unknown> | null =>
@@ -158,6 +166,17 @@ export function toolResultPresentation(tool: ToolCall) {
     outputInDetails &&
     Boolean(displayTool.contentParts?.length || displayTool.images?.length || textResult);
   return { codeMode, receipt, failed, displayTool, outputInDetails, textResult, hasDetailsResult };
+}
+
+// Message creation can precede tool execution. Use only invocation timing and
+// preserve earlier fields if the matching result doesn't repeat them.
+function mergeToolTiming(tool: ToolCall, part: Record<string, unknown>) {
+  const startedAt = optionalTimestamp(part.started_at ?? part.startedAt);
+  const endedAt = optionalTimestamp(part.ended_at ?? part.endedAt);
+  const durationMs = optionalDurationMs(part.duration_ms ?? part.durationMs);
+  if (startedAt) tool.startedAt = startedAt;
+  if (endedAt) tool.endedAt = endedAt;
+  if (durationMs !== undefined) tool.durationMs = durationMs;
 }
 
 function mergeToolMedia(tool: ToolCall, images: string[], media: MediaArtifact[]) {
@@ -763,10 +782,6 @@ export function convertServerMessages(
           // retained, so a persisted spawn can remain running until its matching result arrives.
           const awaitsResult =
             part.type === 'function_call' || (part.type === 'tool_call' && name === 'spawn_agent');
-          const startedAt = optionalTimestamp(part.started_at ?? part.startedAt);
-          const endedAt = optionalTimestamp(part.ended_at ?? part.endedAt);
-          const rawDuration = part.duration_ms ?? part.durationMs;
-          const durationMs = rawDuration == null ? undefined : Math.max(0, Number(rawDuration));
           const progress = responseSubagentProgress(
             part.subagentProgress ?? part.subagent_progress,
           );
@@ -778,11 +793,6 @@ export function convertServerMessages(
             arguments: text(part.tool_arguments || part.arguments),
             status: failed ? 'error' : awaitsResult ? 'running' : 'done',
             ...(progress ? { subagentProgress: progress } : {}),
-            ...(startedAt || (name === 'spawn_agent' && awaitsResult)
-              ? { startedAt: startedAt || at }
-              : {}),
-            ...(endedAt ? { endedAt } : {}),
-            ...(durationMs !== undefined && Number.isFinite(durationMs) ? { durationMs } : {}),
             ...(newToolContentParts ? { contentParts: newToolContentParts } : {}),
             ...(newParentId ? { parentToolCallId: newParentId } : {}),
           };
@@ -820,6 +830,7 @@ export function convertServerMessages(
         const images = Array.isArray(part.images)
           ? part.images.map((url) => rebase(text(url))).filter(Boolean)
           : [];
+        mergeToolTiming(tool, part);
         mergeToolMedia(tool, images, mediaArtifacts(part.media, rebase));
         continue;
       }
@@ -887,12 +898,14 @@ export function convertServerMessages(
               parentToolCallId: tool.id,
               arguments: c.arguments ? JSON.stringify(c.arguments) : undefined,
               status: c.status === 'completed' ? (c.isError ? 'error' : 'done') : 'cancelled',
+              durationMs: optionalDurationMs(c.duration_ms),
               result: text(c.error || c.outcome),
               guardianReviews: guardianReviews(c.guardian_reviews),
             });
           }
         tool.guardianReviews = reviews || tool.guardianReviews;
         if (askAnswer && tool.name === 'ask_user') tool.askUserAnswer = askAnswer;
+        mergeToolTiming(tool, part);
         mergeToolMedia(tool, images, media);
         const agentSessionIds = Array.isArray(part.agent_session_ids)
           ? part.agent_session_ids.filter((id): id is string => typeof id === 'string' && !!id)
@@ -902,15 +915,21 @@ export function convertServerMessages(
         if (agentTargets.length) tool.agentTargets = agentTargets;
         const spawn = record(part.spawn_agent);
         if (spawn) {
-          const durationMs = Math.max(0, Number(spawn.duration_ms) || 0);
-          tool.durationMs = durationMs;
-          if (!tool.endedAt && tool.startedAt) tool.endedAt = tool.startedAt + durationMs;
+          const spawnDurationMs = optionalDurationMs(spawn.duration_ms);
+          if (
+            tool.durationMs === undefined &&
+            tool.endedAt === undefined &&
+            spawnDurationMs !== undefined
+          ) {
+            tool.durationMs = spawnDurationMs;
+            if (tool.startedAt) tool.endedAt = tool.startedAt + spawnDurationMs;
+          }
           tool.subagent = {
             agentName: text(spawn.agent_name),
             output: text(spawn.output),
             error: text(spawn.error),
             errorType: text(spawn.type),
-            durationMs,
+            ...(spawnDurationMs !== undefined ? { durationMs: spawnDurationMs } : {}),
             childSessionId: text(spawn.session_id),
             label: text(spawn.label),
             handle: text(spawn.handle),
@@ -1480,6 +1499,9 @@ export function mergeDurableProjection(durable: Message[], projected: Message[])
       const durableMessage = durableToolMessage(message, tool);
       const durableTool = durableMessage?.tools?.find((candidate) => candidate.id === tool.id);
       if (!durableMessage || !durableTool) continue;
+      // A measured call is finished even if its successful result was omitted.
+      if (!terminal && durableTool.durationMs !== undefined && durableTool.status !== 'running')
+        continue;
       const durableTerminal =
         durableTool.endedAt !== undefined ||
         durableTool.resultStatus !== undefined ||

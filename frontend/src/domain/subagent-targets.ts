@@ -17,7 +17,12 @@ export interface SubagentTarget {
 }
 
 const MAX_TARGETS = 8;
-const LIFECYCLE = new Set(['spawn_agent', 'wait_agent', 'continue_agent', 'cancel_agent']);
+export const agentLifecycleTools: ReadonlySet<string> = new Set([
+  'spawn_agent',
+  'wait_agent',
+  'continue_agent',
+  'cancel_agent',
+]);
 const HANDLE = /^a[0-9abcdefghjkmnpqrstvwxyz]{4}$/;
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -74,7 +79,7 @@ export function subagentTargets(
   parentId: string,
 ): SubagentTarget[] {
   const name = tool.name.toLowerCase();
-  if (!LIFECYCLE.has(name)) return [];
+  if (!agentLifecycleTools.has(name)) return [];
   const own = children.filter((child) => child.parent_session_id === parentId);
   const byId = new Map(own.map((child) => [child.session_id, child]));
   const targets: SubagentTarget[] = [];
@@ -129,6 +134,19 @@ export function subagentTargets(
     if (child) add(child.session_id);
   }
   return targets;
+}
+
+/**
+ * The one resolved child a call unambiguously names. A wait that requested
+ * several children never singles one out, even while the rest are unresolved.
+ */
+export function soleSubagentTarget(
+  tool: ToolCall,
+  targets: SubagentTarget[],
+): SubagentTarget | undefined {
+  return targets.length === 1 && targets[0].sessionId && requestedRefs(tool).length <= 1
+    ? targets[0]
+    : undefined;
 }
 
 /**

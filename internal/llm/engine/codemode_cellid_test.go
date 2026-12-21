@@ -175,6 +175,10 @@ func TestCodeModeCellReceiptsAreSessionScoped(t *testing.T) {
 		if len(summaries) != 1 || summaries[0].CellID != spawn.CellID || summaries[0].Label != tc.label || !summaries[0].Live {
 			t.Fatalf("wrong roster: %+v", summaries)
 		}
+		// The web correlates a live cell with its own call before the receipt is recorded.
+		if want := core.CallIDFromContext(tc.ctx); summaries[0].SpawnToolCallID != want {
+			t.Fatalf("spawn call = %q, want %q", summaries[0].SpawnToolCallID, want)
+		}
 		roster := e.codeModeTurnContext(core.SessionIDFromContext(tc.ctx))[0].Parts[0].Text
 		if strings.Contains(roster, tc.label) || !strings.Contains(roster, "s3k9x") {
 			t.Fatalf("wrong model-facing roster: %s", roster)

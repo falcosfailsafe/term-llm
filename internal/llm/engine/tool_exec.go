@@ -32,18 +32,23 @@ type toolCallOutcome struct {
 	call              core.ToolCall
 	output            core.ToolOutput
 	err               error
+	durationMs        int64
 	scriptObservation bool
 }
 
 func (o toolCallOutcome) message() core.Message {
+	var message core.Message
 	if o.err != nil {
-		return toolErrorMessageWithGuardian(o.call.ID, o.call.Name, fmt.Sprintf("Error: %v", o.err), o.call.ThoughtSig, o.output.GuardianReviews)
+		message = core.ToolErrorMessage(o.call.ID, o.call.Name, fmt.Sprintf("Error: %v", o.err), o.call.ThoughtSig)
+		message.Parts[0].ToolResult.GuardianReviews = append([]core.GuardianReview(nil), o.output.GuardianReviews...)
+	} else {
+		message = core.ToolResultMessageFromOutput(o.call.ID, o.call.Name, o.output, o.call.ThoughtSig)
+		if role, text, ok := core.ApprovalTurnForTool(o.call.Name, o.output); ok {
+			message.ApprovalRole = role
+			message.ApprovalText = text
+		}
 	}
-	message := core.ToolResultMessageFromOutput(o.call.ID, o.call.Name, o.output, o.call.ThoughtSig)
-	if role, text, ok := core.ApprovalTurnForTool(o.call.Name, o.output); ok {
-		message.ApprovalRole = role
-		message.ApprovalText = text
-	}
+	message.Parts[0].ToolResult.DurationMs = o.durationMs
 	return message
 }
 
@@ -98,15 +103,31 @@ func (e *Engine) executeToolCalls(ctx context.Context, calls []core.ToolCall, pa
 	return messages, finish, nil
 }
 
-// executeSingleToolCallOutcomeSafe wraps execution with panic recovery.
+// toolInvocation freezes elapsed time before a terminal event can block on
+// delivery. The clock starts after this invocation leaves its dispatch queue.
+type toolInvocation struct {
+	send    corestream.Sender
+	started time.Time
+	elapsed time.Duration
+}
+
+func (i *toolInvocation) sendEnd(ctx context.Context, event core.Event) {
+	i.elapsed = time.Since(i.started)
+	event.ToolDuration = i.elapsed
+	sendToolExecEndFor(ctx, i.send, event)
+}
+
+// executeSingleToolCallOutcomeSafe wraps execution with timing and panic recovery.
 func (e *Engine) executeSingleToolCallOutcomeSafe(ctx context.Context, call core.ToolCall, send corestream.Sender, debug bool, debugRaw bool) (outcome toolCallOutcome) {
+	invocation := toolInvocation{send: send, started: time.Now()}
 	var finishing bool
 	defer func() {
 		if r := recover(); r != nil {
 			err := fmt.Errorf("tool panicked: %v", r)
-			sendToolExecEndFor(ctx, send, core.Event{Type: core.EventToolExecEnd, ParentToolCallID: nestedParent(ctx), ToolCallID: call.ID, ToolName: call.Name, ToolSuccess: false, ToolOutput: scriptToolErrorOutput(ctx, call.Name, fmt.Sprintf("Error: %v", err))})
+			invocation.sendEnd(ctx, core.Event{Type: core.EventToolExecEnd, ParentToolCallID: nestedParent(ctx), ToolCallID: call.ID, ToolName: call.Name, ToolSuccess: false, ToolOutput: scriptToolErrorOutput(ctx, call.Name, fmt.Sprintf("Error: %v", err))})
 			outcome = toolCallOutcome{call: call, err: err}
 		}
+		outcome.durationMs = invocation.elapsed.Milliseconds()
 		if finishing {
 			outcome.finish = finishRejected
 			if outcome.err == nil && !outcome.output.IsError && !outcome.output.TimedOut {
@@ -118,7 +139,7 @@ func (e *Engine) executeSingleToolCallOutcomeSafe(ctx context.Context, call core
 		// This read-only control is scoped to the root provider loop and is
 		// never registered, permissioned, or visible through nested execution.
 		out, err := clock.Execute(ctx, call.Arguments)
-		sendToolExecEndFor(ctx, send, core.Event{Type: core.EventToolExecEnd, ToolCallID: call.ID, ToolName: call.Name, ToolSuccess: err == nil, ToolOutput: out.Content})
+		invocation.sendEnd(ctx, core.Event{Type: core.EventToolExecEnd, ToolCallID: call.ID, ToolName: call.Name, ToolSuccess: err == nil, ToolOutput: out.Content})
 		return toolCallOutcome{call: call, output: out, err: err}
 	}
 	tool, ok := e.tools.Get(call.Name)
@@ -132,9 +153,9 @@ func (e *Engine) executeSingleToolCallOutcomeSafe(ctx context.Context, call core
 	}
 	core.NormalizeToolCallArguments(&call)
 	if call.InvalidArguments != nil {
-		return e.rejectInvalidToolCallOutcome(ctx, call, send, debug)
+		return e.rejectInvalidToolCallOutcome(ctx, call, &invocation, debug)
 	}
-	return e.executeScopedToolCall(ctx, call, send, debug, debugRaw, tool, ok)
+	return e.executeScopedToolCall(ctx, call, &invocation, debug, debugRaw, tool, ok)
 }
 
 type toolExecutionResult struct {
@@ -238,14 +259,6 @@ func startToolHeartbeat(ctx context.Context, callID, toolName string, send cores
 	}
 }
 
-func toolErrorMessageWithGuardian(id, name, text string, thoughtSig []byte, reviews []core.GuardianReview) core.Message {
-	message := core.ToolErrorMessage(id, name, text, thoughtSig)
-	if len(message.Parts) > 0 && message.Parts[0].ToolResult != nil {
-		message.Parts[0].ToolResult.GuardianReviews = append([]core.GuardianReview(nil), reviews...)
-	}
-	return message
-}
-
 const (
 	reliableSpawnAgentTerminalName  = "spawn_agent"
 	reliableWaitForJobsTerminalName = "wait_for_jobs"
@@ -298,7 +311,7 @@ func scriptToolErrorOutput(ctx context.Context, name, text string) string {
 
 // executeBoundToolCall executes a single tool call and retains its
 // structured output for both transcript and bridge result adapters.
-func (e *Engine) executeBoundToolCall(ctx context.Context, call core.ToolCall, send corestream.Sender, debug bool, debugRaw bool, tool core.Tool, ok bool) toolCallOutcome {
+func (e *Engine) executeBoundToolCall(ctx context.Context, call core.ToolCall, invocation *toolInvocation, debug bool, debugRaw bool, tool core.Tool, ok bool) toolCallOutcome {
 	if call.VideoUploadID != "" && (!ok || !tool.Spec().ClientVideo) {
 		return toolCallOutcome{call: call, err: fmt.Errorf("native video requires the built-in attachment reader")}
 	}
@@ -311,7 +324,7 @@ func (e *Engine) executeBoundToolCall(ctx context.Context, call core.ToolCall, s
 		if call.Name == core.SuggestCommandsToolName {
 			output := core.TextOutput("OK")
 			env.debugToolResult(debug, call.ID, call.Name, output.Content)
-			sendToolExecEndFor(ctx, send, core.Event{Type: core.EventToolExecEnd, ParentToolCallID: nestedParent(ctx), ToolCallID: call.ID, ToolName: call.Name, ToolInfo: e.getToolPreview(call), ToolSuccess: true})
+			invocation.sendEnd(ctx, core.Event{Type: core.EventToolExecEnd, ParentToolCallID: nestedParent(ctx), ToolCallID: call.ID, ToolName: call.Name, ToolInfo: e.getToolPreview(call), ToolSuccess: true})
 			return toolCallOutcome{call: call, output: output}
 		}
 		// A declared client tool answered while an inline provider waits (see
@@ -320,7 +333,7 @@ func (e *Engine) executeBoundToolCall(ctx context.Context, call core.ToolCall, s
 		if tool = core.ClientTool(ctx, call.Name); tool == nil {
 			errMsg := fmt.Sprintf("Error: tool not registered: %s", call.Name)
 			env.debugToolResult(debug, call.ID, call.Name, errMsg)
-			sendToolExecEndFor(ctx, send, core.Event{Type: core.EventToolExecEnd, ParentToolCallID: nestedParent(ctx), ToolCallID: call.ID, ToolName: call.Name, ToolInfo: e.getToolPreview(call), ToolSuccess: false, ToolOutput: scriptToolErrorOutput(ctx, call.Name, errMsg)})
+			invocation.sendEnd(ctx, core.Event{Type: core.EventToolExecEnd, ParentToolCallID: nestedParent(ctx), ToolCallID: call.ID, ToolName: call.Name, ToolInfo: e.getToolPreview(call), ToolSuccess: false, ToolOutput: scriptToolErrorOutput(ctx, call.Name, errMsg)})
 			return toolCallOutcome{call: call, err: fmt.Errorf("tool not registered: %s", call.Name)}
 		}
 	}
@@ -328,7 +341,7 @@ func (e *Engine) executeBoundToolCall(ctx context.Context, call core.ToolCall, s
 	if ok && !isCodeModeClientTool(tool) && ((!nestedExecution(ctx) && !e.toolCallAllowed(ctx, call.Name)) || (nestedExecution(ctx) && !e.IsToolAllowed(call.Name))) {
 		errMsg := fmt.Sprintf("Error: tool '%s' is not in the active skill's allowed-tools list", call.Name)
 		env.debugToolResult(debug, call.ID, call.Name, errMsg)
-		sendToolExecEndFor(ctx, send, core.Event{Type: core.EventToolExecEnd, ParentToolCallID: nestedParent(ctx), ToolCallID: call.ID, ToolName: call.Name, ToolInfo: e.getToolPreview(call), ToolSuccess: false, ToolOutput: scriptToolErrorOutput(ctx, call.Name, errMsg)})
+		invocation.sendEnd(ctx, core.Event{Type: core.EventToolExecEnd, ParentToolCallID: nestedParent(ctx), ToolCallID: call.ID, ToolName: call.Name, ToolInfo: e.getToolPreview(call), ToolSuccess: false, ToolOutput: scriptToolErrorOutput(ctx, call.Name, errMsg)})
 		return toolCallOutcome{call: call, err: fmt.Errorf("tool '%s' is not in the active skill's allowed-tools list", call.Name)}
 	}
 
@@ -340,21 +353,21 @@ func (e *Engine) executeBoundToolCall(ctx context.Context, call core.ToolCall, s
 	if !nestedExecution(ctx) {
 		switch call.Name {
 		case codemode.LegacyToolName:
-			cell, err := e.admitCodeCell(ctx, call.ID, send)
+			cell, err := e.admitCodeCell(ctx, call.ID, invocation.send)
 			if err != nil {
-				sendToolExecEndFor(ctx, send, core.Event{Type: core.EventToolExecEnd, ToolCallID: call.ID, ToolName: call.Name, ToolSuccess: false})
+				invocation.sendEnd(ctx, core.Event{Type: core.EventToolExecEnd, ToolCallID: call.ID, ToolName: call.Name, ToolSuccess: false})
 				return toolCallOutcome{call: call, err: err}
 			}
 			// The tool owns normal closure; this fallback also closes on panic/error.
 			defer cell.Close()
 			toolCtx = core.ContextWithCodeModeCell(toolCtx, cell)
 		case codemode.ExecToolName, codemode.WaitToolName, codemode.CancelToolName:
-			toolCtx = core.ContextWithCodeModeController(toolCtx, &codeModeController{engine: e, send: send})
+			toolCtx = core.ContextWithCodeModeController(toolCtx, &codeModeController{engine: e, send: invocation.send})
 		}
 	}
 	toolCtx, guardianReviews := core.ContextWithGuardianReviewCapture(toolCtx)
 
-	stopHeartbeat := startToolHeartbeat(ctx, call.ID, call.Name, send)
+	stopHeartbeat := startToolHeartbeat(ctx, call.ID, call.Name, invocation.send)
 	defer stopHeartbeat()
 
 	output, err, panicValue := e.executeToolWithCancellation(toolCtx, tool, call.Arguments)
@@ -378,7 +391,7 @@ func (e *Engine) executeBoundToolCall(ctx context.Context, call core.ToolCall, s
 	if err != nil {
 		errMsg := fmt.Sprintf("Error: %v", err)
 		env.debugToolResult(debug, call.ID, call.Name, errMsg)
-		sendToolExecEndFor(ctx, send, core.Event{Type: core.EventToolExecEnd, ParentToolCallID: nestedParent(ctx), ToolCallID: call.ID, ToolName: call.Name, ToolInfo: info, ToolSuccess: false, ToolOutput: scriptToolErrorOutput(ctx, call.Name, errMsg)})
+		invocation.sendEnd(ctx, core.Event{Type: core.EventToolExecEnd, ParentToolCallID: nestedParent(ctx), ToolCallID: call.ID, ToolName: call.Name, ToolInfo: info, ToolSuccess: false, ToolOutput: scriptToolErrorOutput(ctx, call.Name, errMsg)})
 		return toolCallOutcome{call: call, output: output, err: err}
 	}
 
@@ -393,7 +406,7 @@ func (e *Engine) executeBoundToolCall(ctx context.Context, call core.ToolCall, s
 	}
 	// Spawn-agent completion is reliable because its durable parent result may be
 	// delayed behind other parallel tools. Other tool ends remain best-effort.
-	sendToolExecEndFor(ctx, send, core.Event{
+	invocation.sendEnd(ctx, core.Event{
 		Type:                       core.EventToolExecEnd,
 		ToolCallID:                 call.ID,
 		ParentToolCallID:           nestedParent(ctx),

@@ -1,5 +1,5 @@
 import { displayLabel, singleLineDisplayLabel, singleLineDisplayText } from './display-label';
-import type { Message, ToolCall } from './types';
+import type { ContentPart, Message, ToolCall } from './types';
 
 export function isScriptTool(name: string): boolean {
   return name === 'spawn_script' || name === 'wait_script' || name === 'cancel_script';
@@ -58,32 +58,33 @@ function parseReceipt(tool: ToolCall): CodeModeReceipt | null {
   return envelope ? { envelope, trailing: false } : null;
 }
 
+/** The visible output one receipt delivered, without its envelope. */
+function receiptOutput(tool: ToolCall, { envelope, trailing }: CodeModeReceipt): ContentPart[] {
+  const parts = tool.contentParts;
+  if (parts?.length) return trailing ? parts.slice(0, -1) : parts;
+  if (!Array.isArray(envelope.output)) return [];
+  return envelope.output.flatMap((item: unknown) => {
+    if (
+      !item ||
+      typeof item !== 'object' ||
+      (item as Record<string, unknown>).kind !== 'text' ||
+      !('value' in item)
+    )
+      return [];
+    return [
+      {
+        type: 'text' as const,
+        text: typeof item.value === 'string' ? item.value : JSON.stringify(item.value),
+      },
+    ];
+  });
+}
+
 /** Keep machine state/audit metadata out of the user-facing script result. */
 export function codeModeDisplayTool(tool: ToolCall, receipt = readCodeModeReceipt(tool)): ToolCall {
   if (!receipt) return tool;
-  const { envelope, trailing } = receipt;
-  const parts = tool.contentParts;
-  const contentParts = parts?.length
-    ? trailing
-      ? parts.slice(0, -1)
-      : parts
-    : Array.isArray(envelope.output)
-      ? envelope.output.flatMap((item: unknown) => {
-          if (
-            !item ||
-            typeof item !== 'object' ||
-            (item as Record<string, unknown>).kind !== 'text' ||
-            !('value' in item)
-          )
-            return [];
-          return [
-            {
-              type: 'text' as const,
-              text: typeof item.value === 'string' ? item.value : JSON.stringify(item.value),
-            },
-          ];
-        })
-      : [];
+  const { envelope } = receipt;
+  const contentParts = receiptOutput(tool, receipt);
   const notices: string[] = [];
   if (tool.name !== 'code_mode') {
     const status = envelope.status;
@@ -220,7 +221,7 @@ export function createScriptIndex() {
 }
 
 export function scriptElapsed(value: unknown): string {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return '';
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 1_000) return '';
   // Match Go's formatElapsed: round to seconds and keep minutes even past an hour.
   const seconds = Math.round(value / 1000);
   const minutes = Math.floor(seconds / 60);
@@ -236,26 +237,73 @@ export function scriptTitle(tool: ToolCall, label: string, envelope?: CodeModeEn
   const preview = line.length > 120 ? `${line.slice(0, 119)}…` : line;
   const state = typeof envelope?.status === 'string' ? envelope.status : '';
   const live = state === 'yielded' || state === 'running' || state === 'cancelling';
-  const elapsed = scriptElapsed(envelope?.elapsed_ms);
-  const historical = live ? (state === 'cancelling' ? 'cancelling' : 'running') : '';
   const inFlight =
     live && Array.isArray(envelope?.calls)
       ? envelope.calls.filter((call) => call?.status === 'executing').length
       : 0;
-  const status = live
-    ? `${historical}${elapsed ? ` at ${elapsed}` : ' when checked'}`
-    : id || tool.name !== 'spawn_script'
-      ? [state, state && elapsed].filter(Boolean).join(' · ')
+  // The receipt describes the cell when observed, not the duration of this call.
+  // The ordinary tool checkmark already conveys a successful completion.
+  const observation = live
+    ? `${state === 'cancelling' ? 'cancelling' : 'running'} when checked`
+    : state !== 'completed' && (id || tool.name !== 'spawn_script')
+      ? state
       : '';
-  return {
-    label,
-    id,
-    preview,
-    live,
-    status,
-    inFlight,
-    completed: state === 'completed',
-    cancelled: state === 'cancelled',
-    unsettled: Array.isArray(envelope?.unsettled_calls) && envelope.unsettled_calls.length > 0,
-  };
+  const summary = [id, label || preview, observation, inFlight ? `${inFlight} running` : '']
+    .filter(Boolean)
+    .join(' · ');
+  return { id, summary, observedLive: live };
+}
+
+export interface ScriptCellRecord {
+  spawn?: ToolCall;
+  source: string;
+  /** Output delivered to spawn, wait and cancel calls, without receipts or notices. */
+  output: ContentPart[];
+  /** The latest observation's error. */
+  error: string;
+  truncated: boolean;
+}
+
+/**
+ * Read one cell from transcript evidence, never by label. A receipt names both
+ * its own call and the cell; before the spawn receipt lands, the roster names
+ * the starting call. Output still queued for wait_script is not read.
+ */
+export function scriptCellRecord(
+  messages: readonly Message[],
+  cellId: string,
+  spawnCallId = '',
+): ScriptCellRecord {
+  const tools = messages.flatMap(({ tools }) =>
+    (tools || []).filter((tool) => !tool.parentToolCallId && isScriptTool(tool.name)),
+  );
+  let start = -1;
+  let pending = -1;
+  tools.forEach((tool, index) => {
+    if (tool.name !== 'spawn_script') return;
+    const receipt = readCodeModeReceipt(tool);
+    if (receipt?.envelope.cell_id === cellId) start = index;
+    else if (!receipt && spawnCallId && tool.id === spawnCallId) pending = index;
+  });
+  // Observations before the latest spawn belong to an earlier use of the ID.
+  if (start < 0) start = pending;
+  const spawn = start >= 0 ? tools[start] : undefined;
+  const output: ContentPart[] = [];
+  let error = '';
+  let truncated = false;
+  for (const tool of tools.slice(Math.max(0, start))) {
+    const receipt = readCodeModeReceipt(tool);
+    if (receipt?.envelope.cell_id !== cellId) continue;
+    for (const part of receiptOutput(tool, receipt)) {
+      const last = output.at(-1);
+      // Successive chunks of one stream; the engine already separates text() calls.
+      if (part.type === 'text' && last?.type === 'text')
+        output[output.length - 1] = { ...last, text: `${last.text || ''}${part.text || ''}` };
+      else output.push(part);
+    }
+    error = typeof receipt.envelope.error === 'string' ? receipt.envelope.error : '';
+    truncated ||= receipt.envelope.output_truncated === true;
+  }
+  const code = spawn && scriptArguments(spawn)?.code;
+  return { spawn, source: typeof code === 'string' ? code : '', output, error, truncated };
 }

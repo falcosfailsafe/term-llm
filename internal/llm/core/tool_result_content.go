@@ -3,8 +3,27 @@ package core
 import (
 	"encoding/base64"
 	"fmt"
+	"slices"
 	"strings"
 )
+
+// WithoutInvocationTiming keeps display-only clocks out of provider requests
+// and their conversation fingerprints without changing the saved transcript.
+func (result *ToolResult) WithoutInvocationTiming() *ToolResult {
+	timedChildren := slices.ContainsFunc(result.ChildCalls, func(child CodeModeCallOutcome) bool { return child.DurationMs != 0 })
+	if result.DurationMs == 0 && !timedChildren {
+		return result
+	}
+	projected := *result
+	projected.DurationMs = 0
+	if timedChildren {
+		projected.ChildCalls = slices.Clone(result.ChildCalls)
+		for i := range projected.ChildCalls {
+			projected.ChildCalls[i].DurationMs = 0
+		}
+	}
+	return &projected
+}
 
 func ToolResultContentParts(result *ToolResult) []ToolContentPart {
 	if result == nil {

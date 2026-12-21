@@ -94,7 +94,9 @@ type CodeModeCellSummary struct {
 	UnsettledCalls int    `json:"unsettled_calls"`
 	WaitingCalls   int    `json:"waiting_calls,omitempty"`
 	ErrorCode      string `json:"error_code,omitempty"`
-	RecallExpired  bool   `json:"-"` // A cancelling cell whose recall scope has ended.
+	// SpawnToolCallID identifies the starting call before its receipt is recorded.
+	SpawnToolCallID string `json:"spawn_tool_call_id,omitempty"`
+	RecallExpired   bool   `json:"-"` // A cancelling cell whose recall scope has ended.
 }
 
 // ContextWithCodeModeToolPause lets trusted approval transports park executing

@@ -9,7 +9,6 @@ import (
 	"sync/atomic"
 
 	"github.com/term-llm/term-llm/internal/llm/core"
-	corestream "github.com/term-llm/term-llm/internal/llm/core/stream"
 )
 
 const recallCue = "Earlier messages are available. For exact requirements or corrections, use `session_read({view:\"prompts\"})`; for a known phrase, use `session_search` and read the match."
@@ -233,14 +232,14 @@ func directOnlyRecallOptions(options *core.ResponsesOptions) *core.ResponsesOpti
 	return &copy
 }
 
-func (e *Engine) executeScopedToolCall(ctx context.Context, call core.ToolCall, send corestream.Sender, debug, debugRaw bool, tool core.Tool, ok bool) toolCallOutcome {
+func (e *Engine) executeScopedToolCall(ctx context.Context, call core.ToolCall, invocation *toolInvocation, debug, debugRaw bool, tool core.Tool, ok bool) toolCallOutcome {
 	ctx, err := e.recallExecutionContext(ctx, call, tool)
 	if err != nil {
-		sendToolExecEndFor(ctx, send, core.Event{Type: core.EventToolExecEnd, ParentToolCallID: nestedParent(ctx), ToolCallID: call.ID, ToolName: call.Name, ToolSuccess: false})
+		invocation.sendEnd(ctx, core.Event{Type: core.EventToolExecEnd, ParentToolCallID: nestedParent(ctx), ToolCallID: call.ID, ToolName: call.Name, ToolSuccess: false})
 		return toolCallOutcome{call: call, err: err}
 	}
 	ctx = e.prepareCodeRecallAdmission(ctx, call, tool)
-	return e.executeBoundToolCall(ctx, call, send, debug, debugRaw, tool, ok)
+	return e.executeBoundToolCall(ctx, call, invocation, debug, debugRaw, tool, ok)
 }
 
 func (e *Engine) executeBridgeTool(ctx context.Context, name string, tool core.Tool, args json.RawMessage) (core.ToolOutput, error) {

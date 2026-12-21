@@ -1,3 +1,4 @@
+import { useStore } from '../app/context';
 import { Icon } from './Icon';
 import { subagentTitles, type SubagentTarget } from '../domain/subagent-targets';
 
@@ -5,21 +6,20 @@ import { subagentTitles, type SubagentTarget } from '../domain/subagent-targets'
 export function SubagentLink({
   title,
   sessionId,
-  onOpen,
   iconOnly = false,
 }: {
   title: string;
   sessionId: string;
-  onOpen: (sessionId: string) => void;
   iconOnly?: boolean;
 }) {
+  const store = useStore();
   return (
     <button
       class="text-action subagent-link"
       type="button"
       aria-label={`Open subagent: ${title}`}
       title={iconOnly ? `Open subagent: ${title}` : undefined}
-      onClick={() => onOpen(sessionId)}
+      onClick={() => void store.resolveAndSelectSession(sessionId, false, { prepend: false })}
     >
       {!iconOnly && title}
       <Icon class="glyph-icon" name="arrow-up-right" />
@@ -27,41 +27,36 @@ export function SubagentLink({
   );
 }
 
-/** One link per named child, titled by its point-in-time assignment. */
-export function SubagentTargetLinks({
+/**
+ * Each resolved child's identity, in expanded details only. The child a row
+ * already opens directly keeps its identity here but gets no second action.
+ */
+export function SubagentTargetDetails({
   targets,
-  onOpen,
+  rowSessionId,
 }: {
   targets: SubagentTarget[];
-  onOpen: (sessionId: string) => void;
+  rowSessionId?: string;
 }) {
-  if (!targets.length) return null;
+  if (!targets.some((target) => target.sessionId)) return null;
   const titles = subagentTitles(targets);
   return (
-    <div class="subagent-target-links">
-      {targets.map((target, index) => (
-        <div key={target.sessionId}>
-          <SubagentLink title={titles[index]} sessionId={target.sessionId} onOpen={onOpen} />
-        </div>
-      ))}
-    </div>
-  );
-}
-
-/** Raw identity for expanded details only: handle beside the canonical ID. */
-export function SubagentIdentity({ targets: all }: { targets: SubagentTarget[] }) {
-  const titles = subagentTitles(all).filter((_, index) => all[index].sessionId);
-  const targets = all.filter((target) => target.sessionId);
-  if (!targets.length) return null;
-  return (
     <div class="subagent-identity">
-      {targets.map((target, index) => (
-        <div key={target.sessionId}>
-          <strong>{titles[index]}</strong> {target.handle && <code>{target.handle}</code>}
-          {target.handle && ' · '}
-          <code>{target.sessionId}</code>
-        </div>
-      ))}
+      {targets.map(
+        ({ sessionId, handle }, index) =>
+          sessionId && (
+            <div key={sessionId}>
+              {sessionId !== rowSessionId && (
+                <>
+                  <SubagentLink title={titles[index]} sessionId={sessionId} />{' '}
+                </>
+              )}
+              {handle && <code>{handle}</code>}
+              {handle && ' · '}
+              <code>{sessionId}</code>
+            </div>
+          ),
+      )}
     </div>
   );
 }

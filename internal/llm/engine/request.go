@@ -178,7 +178,7 @@ func (p *imageProjection) projectImages(messages []core.Message) []core.Message 
 		for j, part := range msg.Parts {
 			switch {
 			case part.Type == core.PartToolResult && part.ToolResult != nil:
-				result := p.projectToolImages(part.ToolResult)
+				result := p.projectToolImages(part.ToolResult).WithoutInvocationTiming()
 				if result == part.ToolResult {
 					continue
 				}

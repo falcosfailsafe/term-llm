@@ -611,6 +611,10 @@ describe('transcript domain', () => {
     });
     expect(durable[0].tools?.[0]).not.toHaveProperty('startedAt');
     expect(durable[0].tools?.[0].status).toBe('done');
+    // A measured duration proves the invocation ended even when the server
+    // intentionally omitted the shell result and its live end event was lost.
+    const measured = { ...durable[0], tools: [{ ...durable[0].tools![0], durationMs: 20_000 }] };
+    expect(mergeDurableProjection([measured], [live])[0]).toBe(measured);
   });
 
   it.each(['done', 'error', 'cancelled'] as const)(
@@ -923,6 +927,65 @@ describe('transcript domain', () => {
       subagent: { agentName: 'reviewer', output: 'No issues found.', durationMs: 250 },
     });
   });
+
+  it('does not start or finish an invocation from placeholder timestamps', () => {
+    const messages = convertServerMessages([
+      {
+        id: 1,
+        role: 'assistant',
+        parts: [
+          { type: 'tool_call', tool_name: 'spawn_agent', tool_call_id: 'spawn', started_at: 0 },
+          {
+            type: 'tool_call',
+            tool_name: 'wait_script',
+            tool_call_id: 'wait',
+            started_at: 1_700_000_000,
+          },
+        ],
+      },
+      {
+        id: 2,
+        role: 'tool',
+        parts: [
+          { type: 'tool_result', tool_call_id: 'wait', started_at: '0', ended_at: 'invalid' },
+        ],
+      },
+    ]);
+    const [spawn, wait] = messages[0].tools!;
+    expect(spawn.startedAt).toBeUndefined();
+    expect(wait.startedAt).toBe(1_700_000_000_000);
+    expect(wait.endedAt).toBeUndefined();
+  });
+
+  it.each([
+    { receipt: undefined, duration: undefined },
+    { receipt: -5, duration: undefined },
+    { receipt: 0, duration: 0 },
+    { receipt: 90_000, call: { duration_ms: 0 }, duration: 0 },
+    { receipt: 90_000, result: { duration_ms: 3_000 }, duration: 3_000 },
+    { receipt: 90_000, result: { ended_at: 1_700_000_004_000 }, duration: undefined },
+  ])(
+    'prefers measured invocation time over the spawn receipt (%j)',
+    ({ call, result, receipt, duration }) => {
+      const ref = { tool_name: 'spawn_agent', tool_call_id: 'spawn' };
+      const tool = convertServerMessages([
+        {
+          id: 1,
+          role: 'assistant',
+          parts: [{ type: 'tool_call', ...ref, started_at: 1_700_000_000_000, ...call }],
+        },
+        {
+          id: 2,
+          role: 'tool',
+          parts: [
+            { type: 'tool_result', ...ref, ...result, spawn_agent: { duration_ms: receipt } },
+          ],
+        },
+      ])[0].tools![0];
+      expect(tool.durationMs).toBe(duration);
+      expect(tool.endedAt).toBe(receipt === 0 ? tool.startedAt : result?.ended_at);
+    },
+  );
 
   it('restores validated child IDs from lifecycle tool results', () => {
     const messages = convertServerMessages([

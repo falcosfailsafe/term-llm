@@ -386,7 +386,7 @@ describe('Preact-owned chat surfaces', () => {
       </StoreContext.Provider>,
     );
     await userEvent.click(container.querySelector('.tool-toggle')!);
-    const result = container.querySelector('.subagent-result')!;
+    const result = (await screen.findByText('Done.')).closest('.subagent-result')!;
     expect(result).toHaveClass('markdown-body');
     expect(within(result as HTMLElement).getByText('Done.')).toBeVisible();
     expect(within(result as HTMLElement).queryByText('developer')).not.toBeInTheDocument();
@@ -394,7 +394,7 @@ describe('Preact-owned chat surfaces', () => {
     store.dispose();
   });
 
-  it('opens saved subagent results and skill transcripts without expanding arguments', async () => {
+  it('opens a saved subagent and a skill transcript from their own rows', async () => {
     const store = createStore();
     store.sessions.value[0] = {
       ...store.sessions.value[0],
@@ -433,7 +433,11 @@ describe('Preact-owned chat surfaces', () => {
       </StoreContext.Provider>,
     );
 
-    await userEvent.click(screen.getByRole('button', { name: /^Open subagent/ }));
+    expect(screen.queryByRole('button', { name: /^Open subagent/ })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: /2 tool calls/ }));
+    const row = screen.getByRole('button', { name: /^spawn_agent/ });
+    await userEvent.click(screen.getByRole('button', { name: 'Open subagent: researcher' }));
+    expect(row).toHaveAttribute('aria-expanded', 'false');
     await userEvent.click(screen.getByRole('button', { name: 'Open skill run' }));
 
     expect(store.resolveAndSelectSession).toHaveBeenNthCalledWith(1, 'child-running', false, {
@@ -473,7 +477,8 @@ describe('Preact-owned chat surfaces', () => {
               id: 'continue-saved',
               name: 'continue_agent',
               status: 'done',
-              agentSessionIds: ['child-b'],
+              arguments: '{"agent_id":"child-b","instructions":"private steering instructions"}',
+              agentTargets: [{ agentId: 'child-b', label: 'Continue the audit' }],
             },
           ],
         },
@@ -496,16 +501,43 @@ describe('Preact-owned chat surfaces', () => {
       },
     ];
     store.resolveAndSelectSession = vi.fn(async () => null);
-    render(
+    const { container } = render(
       <StoreContext.Provider value={store}>
         <Transcript />
       </StoreContext.Provider>,
     );
 
-    expect(screen.getByText(/Status only/)).toBeVisible();
-    expect(screen.getByText(/Completion watch/)).toBeVisible();
+    const group = screen.getByRole('button', { name: /3 tool calls/ });
+    expect(screen.queryByText(/Status only|Completion watch/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /Open subagent/ })).toBeNull();
+    await userEvent.click(group);
+    const peek = screen.getByRole('button', { name: /^wait_agent.*Status only/ });
+    const watch = screen.getByRole('button', { name: /^wait_agent.*Completion watch/ });
+    const resume = screen.getByRole('button', { name: /^continue_agent/ });
+    expect(peek.querySelector('.tool-summary')).toHaveTextContent('2 subagents · Status only');
+    expect(watch.querySelector('.tool-summary')).toHaveTextContent(
+      '2 subagents · Completion watch',
+    );
+    expect(resume.querySelector('.tool-summary')).toHaveTextContent('Continue the audit');
+    expect(resume).not.toHaveTextContent(/private steering instructions|child-b/);
+    // Only the single-target continue links from its row: a wait naming two
+    // children never singles out the one that has resolved.
+    const resumeLink = screen.getByRole('button', { name: /Open subagent/ });
+    expect(resumeLink).toHaveAccessibleName('Open subagent: Continue the audit');
+    expect(resumeLink.parentElement).toBe(resume.parentElement);
+    await userEvent.click(peek);
+    await userEvent.click(watch);
+    await userEvent.click(resume);
+    await waitFor(() =>
+      expect(screen.getAllByRole('button', { name: /Open subagent/ })).toHaveLength(4),
+    );
     const links = screen.getAllByRole('button', { name: /Open subagent/ });
-    expect(links).toHaveLength(4);
+    expect(links[3]).toBe(resumeLink);
+    const resumeIdentity = container.querySelector(
+      '[data-tool-id="continue-saved"] .subagent-identity',
+    ) as HTMLElement;
+    expect(resumeIdentity).toHaveTextContent('child-b');
+    expect(within(resumeIdentity).queryByRole('button')).toBeNull();
     await userEvent.click(links[0]);
     await userEvent.click(links[2]);
     await userEvent.click(links[3]);
@@ -518,6 +550,14 @@ describe('Preact-owned chat surfaces', () => {
     expect(store.resolveAndSelectSession).toHaveBeenNthCalledWith(3, 'child-b', false, {
       prepend: false,
     });
+    await userEvent.click(group);
+    expect(group).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('button', { name: /Open subagent/ })).toBeNull();
+    await userEvent.click(group);
+    expect(screen.getAllByRole('button', { name: /Open subagent/ })).toEqual(links);
+    // Collapsing the continue closes its details, not its row shortcut.
+    await userEvent.click(resume);
+    expect(screen.getAllByRole('button', { name: /Open subagent/ })).toEqual(links);
     store.dispose();
   });
 
@@ -526,7 +566,7 @@ describe('Preact-owned chat surfaces', () => {
     ['failed', 'error'],
     ['cancelled', 'cancelled'],
   ] as const)(
-    'keeps a %s subagent link visible in a collapsed tool group',
+    'links a %s subagent from its collapsed row once the group is open',
     async (_label, status) => {
       const store = createStore();
       store.sessions.value[0] = {
@@ -558,11 +598,13 @@ describe('Preact-owned chat surfaces', () => {
         </StoreContext.Provider>,
       );
 
-      expect(screen.getByRole('button', { name: /2 tool calls/ })).toHaveAttribute(
-        'aria-expanded',
-        'false',
-      );
-      await userEvent.click(screen.getByRole('button', { name: /^Open subagent/ }));
+      const group = screen.getByRole('button', { name: /2 tool calls/ });
+      expect(group).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.queryByRole('button', { name: /^Open subagent/ })).toBeNull();
+      await userEvent.click(group);
+      const row = screen.getByRole('button', { name: /^spawn_agent/ });
+      await userEvent.click(screen.getByRole('button', { name: 'Open subagent: developer' }));
+      expect(row).toHaveAttribute('aria-expanded', 'false');
       expect(store.resolveAndSelectSession).toHaveBeenCalledWith(`child-${status}`, false, {
         prepend: false,
       });
@@ -570,7 +612,7 @@ describe('Preact-owned chat surfaces', () => {
     },
   );
 
-  it('keeps a durable reloaded subagent result clickable in a collapsed tool group', async () => {
+  it('opens a reloaded subagent from its collapsed row', async () => {
     const store = createStore();
     store.sessions.value[0] = {
       ...store.sessions.value[0],
@@ -607,11 +649,13 @@ describe('Preact-owned chat surfaces', () => {
       </StoreContext.Provider>,
     );
 
-    expect(screen.getByRole('button', { name: /2 tool calls/ })).toHaveAttribute(
-      'aria-expanded',
-      'false',
-    );
-    await userEvent.click(screen.getByRole('button', { name: /^Open subagent/ }));
+    const group = screen.getByRole('button', { name: /2 tool calls/ });
+    expect(group).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('button', { name: /^Open subagent/ })).toBeNull();
+    await userEvent.click(group);
+    const row = screen.getByRole('button', { name: /^spawn_agent/ });
+    await userEvent.click(screen.getByRole('button', { name: 'Open subagent: developer' }));
+    expect(row).toHaveAttribute('aria-expanded', 'false');
     expect(store.resolveAndSelectSession).toHaveBeenCalledWith('durable-child', false, {
       prepend: false,
     });
@@ -650,6 +694,7 @@ describe('Preact-owned chat surfaces', () => {
           <Transcript />
         </StoreContext.Provider>,
       );
+      if (grouped) await userEvent.click(screen.getByRole('button', { name: /2 tool calls/ }));
       expect(screen.queryByRole('button', { name: /^Open subagent/ })).not.toBeInTheDocument();
 
       const child = {
@@ -668,7 +713,11 @@ describe('Preact-owned chat surfaces', () => {
         llm_turns: 0,
       };
       // A child must match both the selected parent and this call, not just be
-      // the newest (or only) running child. Arrival must update a memoized row.
+      // the newest (or only) running child. Arrival must update a memoized row
+      // in place, keeping its toggle and focus.
+      const row = screen.getByRole('button', { name: /^spawn_agent/ });
+      expect(row).toHaveAttribute('aria-expanded', 'false');
+      row.focus();
       act(() => {
         store.childSessionStore.children.value = [
           { ...child, session_id: 'wrong-parent', parent_session_id: 'another-parent' },
@@ -682,11 +731,22 @@ describe('Preact-owned chat surfaces', () => {
           child,
         ];
       });
-      await userEvent.click(await screen.findByRole('button', { name: /^Open subagent/ }));
+      const link = screen.getByRole('button', { name: 'Open subagent: Developer' });
+      expect(screen.getByRole('button', { name: /^spawn_agent/ })).toBe(row);
+      expect(row).toHaveFocus();
+      expect(row).toHaveAttribute('aria-expanded', 'false');
+      await userEvent.click(link);
       expect(store.resolveAndSelectSession).toHaveBeenCalledWith('live-child', false, {
         prepend: false,
       });
-      expect(screen.queryByText('Arguments')).not.toBeInTheDocument();
+      expect(row).toHaveAttribute('aria-expanded', 'false');
+      // Opening the row reveals the identity, not a second action for the child.
+      await userEvent.click(row);
+      await screen.findByText('live-child');
+      expect(screen.getAllByRole('button', { name: /^Open subagent/ })).toEqual([link]);
+      await userEvent.click(row);
+      expect(screen.queryByText('live-child')).not.toBeInTheDocument();
+      expect(screen.getAllByRole('button', { name: /^Open subagent/ })).toEqual([link]);
       store.dispose();
     },
   );
@@ -746,12 +806,19 @@ describe('Preact-owned chat surfaces', () => {
         <Transcript />
       </StoreContext.Provider>,
     );
-    expect(await screen.findByRole('button', { name: /^Open subagent/ })).toBeVisible();
+    expect(screen.queryByRole('button', { name: /^Open subagent/ })).not.toBeInTheDocument();
+    const link = await screen.findByRole('button', { name: /^Open subagent/ });
+    expect(link).toBeVisible();
+    expect(screen.getByRole('button', { name: /^spawn_agent/ })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
 
     act(() => store.childSessionStore.childrenChanged('s1'));
     await waitFor(() => expect(store.endpoints.sessionChildren).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(store.childSessionStore.children.value[0]?.state).toBe('complete'));
-    await userEvent.click(screen.getByRole('button', { name: /^Open subagent/ }));
+    expect(screen.getByRole('button', { name: /^Open subagent/ })).toBe(link);
+    await userEvent.click(link);
     expect(store.resolveAndSelectSession).toHaveBeenCalledWith('handoff-child', false, {
       prepend: false,
     });
@@ -4289,7 +4356,7 @@ describe('Preact-owned chat surfaces', () => {
     expect(viewport.scrollTop).toBe(700);
   });
 
-  it('shows persisted spawn_agent calls as running until agents finish', () => {
+  it('shows persisted spawn_agent calls as running until the invocations return', () => {
     const store = createStore();
     store.sessions.value[0].messages = convertServerMessages([
       {
@@ -4321,12 +4388,15 @@ describe('Preact-owned chat surfaces', () => {
 
     const group = screen.getByRole('button', { name: /2 tool calls · spawn_agent/ });
     const status = group.querySelector('.tool-status');
-    expect(status).toHaveTextContent(/^\s*0s\s*$/);
-    expect(status).not.toHaveTextContent('running…');
+    expect(status).toHaveAttribute('aria-label', 'Running');
+    // The assistant message's creation time isn't an invocation start.
+    expect(status).toHaveTextContent('running…');
     expect(status).not.toHaveClass('done');
-    const previews = container.querySelectorAll('.tool-group-card > .tool-progress');
-    expect(previews).toHaveLength(2);
-    previews.forEach((preview) => expect(preview).toHaveTextContent('Delegating work'));
+    expect(container.querySelector('.tool-progress')).toBeNull();
+    fireEvent.click(group);
+    expect(container.querySelector('.tool-progress')).toBeNull();
+    for (const row of screen.getAllByRole('button', { name: /^spawn_agent/ })) fireEvent.click(row);
+    expect(screen.getAllByText(/Delegating work/)).toHaveLength(2);
   });
 
   it('ticks spawn-agent duration without replacing unrelated transcript DOM', async () => {
@@ -4374,7 +4444,7 @@ describe('Preact-owned chat surfaces', () => {
   it.each([
     { names: ['shell'], missingStart: true, expected: 'running…' },
     { names: ['shell', 'shell'], missingStart: true, expected: 'running…' },
-    { names: ['shell', 'spawn_agent'], missingStart: false, expected: '0s' },
+    { names: ['spawn_agent', 'wait_agent'], missingStart: true, expected: 'running…' },
     { names: ['shell', 'read_file'], missingStart: false, expected: 'running…' },
   ])(
     'renders running status for $names (missing start: $missingStart)',
@@ -4406,7 +4476,15 @@ describe('Preact-owned chat surfaces', () => {
     },
   );
 
-  it.each([1, 2])('delays the shell timer for two seconds (%i calls)', async (count) => {
+  it.each([
+    { names: ['shell'], minimumMs: 2_000 },
+    { names: ['shell', 'shell'], minimumMs: 2_000 },
+    { names: ['shell', 'spawn_agent'], minimumMs: 1_000 },
+    { names: ['spawn_agent'], minimumMs: 1_000 },
+    { names: ['wait_agent'], minimumMs: 1_000 },
+    { names: ['spawn_script'], minimumMs: 1_000 },
+    { names: ['wait_script'], minimumMs: 1_000 },
+  ])('delays the $names timer until $minimumMs ms', async ({ names, minimumMs }) => {
     vi.useFakeTimers();
     const now = new Date('2026-09-05T12:00:00Z').getTime();
     vi.setSystemTime(now);
@@ -4414,13 +4492,13 @@ describe('Preact-owned chat surfaces', () => {
     store.sessions.value[0].messages = [
       { id: 'answer', role: 'assistant', content: 'Still here', created: now },
       {
-        id: 'shell-tools',
+        id: 'tools',
         role: 'tool-group',
         content: '',
         created: now,
-        tools: Array.from({ length: count }, (_, i) => ({
-          id: `shell-${i}`,
-          name: 'shell',
+        tools: names.map((name, i) => ({
+          id: `tool-${i}`,
+          name,
           status: 'running' as const,
           startedAt: now,
         })),
@@ -4439,15 +4517,15 @@ describe('Preact-owned chat surfaces', () => {
       expect(status).not.toHaveClass('done');
       expect(status).toHaveAttribute('aria-label', 'Running');
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(1_999);
+        await vi.advanceTimersByTimeAsync(minimumMs - 1);
       });
       expect(status?.textContent).toBe('');
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1);
       });
-      expect(status).toHaveTextContent('2s');
+      expect(status).toHaveTextContent(`${minimumMs / 1_000}s`);
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(18_000);
+        await vi.advanceTimersByTimeAsync(20_000 - minimumMs);
       });
       expect(status).toHaveTextContent('20s');
       expect(status?.querySelector('[data-icon="check"]')).toBeNull();
@@ -4516,6 +4594,92 @@ describe('Preact-owned chat surfaces', () => {
     },
   );
 
+  it('keeps the longest timed invocation on a completed group through the history handoff', async () => {
+    const store = createStore();
+    store.sessions.value[0].messages = [];
+    let projection = initialProjection({
+      responseId: 'r1',
+      sessionId: 's1',
+      epoch: 1,
+      status: 'streaming',
+      lastSequence: 0,
+      startedRev: 0,
+      reconnects: 0,
+    });
+    const calls = [
+      { tool_call_id: 'shell', tool_name: 'shell', duration_ms: 3_000 },
+      { tool_call_id: 'wait', tool_name: 'wait_script', duration_ms: 12_250 },
+    ];
+    const emit = (type: string, payload: Record<string, unknown>) => {
+      projection = reduceResponse(projection, {
+        type,
+        response_id: 'r1',
+        run_epoch: 1,
+        sequence_number: projection.run.lastSequence + 1,
+        ...payload,
+      });
+      store.runs.value = { s1: projection };
+    };
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const started_at = Date.now() - 12_250;
+    for (const { tool_call_id, tool_name } of calls)
+      emit('response.tool_exec.start', { tool_call_id, tool_name, started_at });
+    store.endpoints.selectedSession = vi.fn(async () => ({
+      selected_session: { id: 's1', transcript_rev: 5 },
+      selected_transcript: {
+        bodies: {
+          rev: 5,
+          messages: [
+            {
+              id: 1,
+              role: 'assistant',
+              response_id: 'r1',
+              parts: calls.map((call) => ({ type: 'tool_call', ...call })),
+            },
+            {
+              id: 2,
+              role: 'tool',
+              response_id: 'r1',
+              parts: [{ type: 'tool_result', tool_call_id: 'wait', tool_name: 'wait_script' }],
+            },
+          ],
+        },
+      },
+    }));
+    store.endpoints.sessionState = vi.fn(async () => ({}));
+    const { container, unmount } = render(
+      <StoreContext.Provider value={store}>
+        <Transcript />
+      </StoreContext.Provider>,
+    );
+    try {
+      const group = () => screen.getByRole('button', { name: /2 tool calls/ });
+      const elapsed = () => group().querySelector('.tool-elapsed');
+      expect(elapsed()).toHaveTextContent('12s');
+      act(() => {
+        for (const call of calls)
+          emit('response.tool_exec.end', { ...call, ended_at: started_at + call.duration_ms });
+        emit('response.completed', { final_rev: 5, durable_handoff: true });
+      });
+      expect(elapsed()).toHaveTextContent('12s');
+      await act(() => store.runEngine.refreshSessionMessages('s1', 5));
+      expect(store.runs.value.s1.messages).toHaveLength(0);
+      expect(elapsed()).toHaveTextContent('12s');
+      expect(group()).toHaveAttribute('aria-expanded', 'false');
+      fireEvent.click(group());
+      expect(container.querySelector('[data-tool-id="shell"] .tool-elapsed')).toHaveTextContent(
+        '3s',
+      );
+      expect(container.querySelector('[data-tool-id="wait"] .tool-elapsed')).toHaveTextContent(
+        '12s',
+      );
+    } finally {
+      vi.useRealTimers();
+      unmount();
+      store.dispose();
+    }
+  });
+
   it('updates live subagent tool counts over a durable running tool row', async () => {
     const store = createStore();
     store.sessions.value[0].messages = [
@@ -4568,8 +4732,12 @@ describe('Preact-owned chat surfaces', () => {
         <Transcript />
       </StoreContext.Provider>,
     );
-    const preview = () => container.querySelector('.tool-group-card > .tool-progress');
-    expect(preview()).toHaveTextContent('Running shell · 1 tool call · 1 active');
+    fireEvent.click(screen.getByRole('button', { name: /2 tool calls/ }));
+    const progress = () =>
+      container.querySelector('[data-tool-id="spawn-progress"] .tool-progress');
+    expect(progress()).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /^spawn_agent/ }));
+    expect(progress()).toHaveTextContent('Running shell · 1 tool call · 1 active');
 
     emit('response.tool_exec.progress', 3, {
       call_id: 'spawn-progress',
@@ -4584,15 +4752,15 @@ describe('Preact-owned chat surfaces', () => {
       store.runs.value = { s1: projection };
     });
 
-    expect(preview()).toHaveTextContent('Reading files · 2 tool calls · 1 active');
+    expect(progress()).toHaveTextContent('Reading files · 2 tool calls · 1 active');
     expect(screen.getByRole('button', { name: /2 tool calls/ })).toHaveAttribute(
       'aria-expanded',
-      'false',
+      'true',
     );
     store.dispose();
   });
 
-  it('renders compact spawn, wait, and detached queue progress summaries', () => {
+  it('discloses spawn, job wait, and detached queue metadata only in individual details', async () => {
     const store = createStore();
     store.sessions.value[0].messages = [
       {
@@ -4617,7 +4785,7 @@ describe('Preact-owned chat surfaces', () => {
           {
             id: 'wait-1',
             name: 'wait_for_jobs',
-            arguments: '{"run_ids":["r1","r2"]}',
+            arguments: '{"run_ids":["private-run-1","private-run-2"]}',
             status: 'cancelled',
             subagentProgress: {
               seq: 4,
@@ -4629,7 +4797,7 @@ describe('Preact-owned chat surfaces', () => {
           {
             id: 'wait-error',
             name: 'wait_for_jobs',
-            arguments: '{"job_ids":["j1"]}',
+            arguments: '{"job_ids":["private-job-1"]}',
             status: 'error',
             resultStatus: 'error',
             subagentProgress: {
@@ -4644,12 +4812,16 @@ describe('Preact-owned chat surfaces', () => {
             name: 'queue_agent',
             status: 'done',
             resultStatus: 'success',
+            arguments:
+              '{"agent_name":"reviewer","prompt":"private job prompt","label":"Audit the queue"}',
+            contentParts: [{ type: 'text', text: 'private run receipt' }],
           },
           {
             id: 'queue-error',
             name: 'queue_agent',
             status: 'error',
             resultStatus: 'error',
+            arguments: '{"agent_name":"reviewer","prompt":"private unlabeled prompt"}',
           },
         ],
       },
@@ -4659,29 +4831,41 @@ describe('Preact-owned chat surfaces', () => {
         <Transcript />
       </StoreContext.Provider>,
     );
-    expect(container.querySelector('.tool-group-card .subagent-row-title')).toHaveTextContent(
-      'Subagent',
-    );
-    expect(container.querySelector('.tool-group-card .subagent-row-meta')).toHaveTextContent(
-      'Running shell · 12 tool calls · 2 active',
-    );
-    expect(container.querySelector('.tool-group-card')).toHaveTextContent(
-      'Stopped waiting for 2 jobs',
-    );
+    expect(container.querySelector('.tool-progress')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /5 tool calls/ }));
-    expect(container.querySelector('[data-tool-id="spawn-1"] .tool-progress')).toHaveTextContent(
-      'Running shell · 12 tool calls · 2 active',
+    expect(container.querySelector('.tool-progress')).toBeNull();
+    expect(container).not.toHaveTextContent(
+      /private (?:job prompt|unlabeled prompt|run receipt)|private-run|private-job/,
     );
+    expect(container.querySelector('[data-tool-id="wait-1"] .tool-summary')).toHaveTextContent(
+      '2 jobs',
+    );
+    expect(container.querySelector('[data-tool-id="wait-error"] .tool-summary')).toHaveTextContent(
+      '1 job',
+    );
+    expect(container.querySelector('[data-tool-id="queue-1"] .tool-summary')).toHaveTextContent(
+      'Audit the queue',
+    );
+    expect(container.querySelector('[data-tool-id="queue-error"] .tool-summary')?.textContent).toBe(
+      'reviewer',
+    );
+    for (const row of container.querySelectorAll('.tool-toggle')) fireEvent.click(row);
+    expect(
+      container.querySelector('[data-tool-id="spawn-1"] .tool-details .tool-progress'),
+    ).toHaveTextContent('Running shell · 12 tool calls · 2 active');
     expect(container.querySelector('[data-tool-id="wait-1"] .tool-progress')).toHaveTextContent(
-      'Stopped waiting for 2 jobs · 3 tool calls · jobs keep running if stopped',
+      '3 tool calls · jobs keep running if stopped',
     );
     expect(container.querySelector('[data-tool-id="wait-error"] .tool-progress')).toHaveTextContent(
-      'Failed to wait for 1 job · jobs keep running if stopped',
+      'jobs keep running if stopped',
     );
     expect(container.querySelector('[data-tool-id="queue-1"] .tool-progress')).toHaveTextContent(
       'queued as detached job',
     );
     expect(container.querySelector('[data-tool-id="queue-error"] .tool-progress')).toBeNull();
+    expect(await screen.findByText('private run receipt')).toBeVisible();
+    expect(screen.getByText('private job prompt')).toBeVisible();
+    store.dispose();
   });
 
   it.each([
@@ -4724,6 +4908,8 @@ describe('Preact-owned chat surfaces', () => {
         <Transcript />
       </StoreContext.Provider>,
     );
+    expect(container.querySelector('.tool-progress')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /^spawn_agent/ }));
     expect(container.querySelector('.tool-progress')).toHaveTextContent(
       `${expected} · 1 tool call · 1 active`,
     );
@@ -4775,7 +4961,10 @@ describe('Preact-owned chat surfaces', () => {
       </StoreContext.Provider>,
     );
     try {
-      const quiet = container.querySelector('.tool-progress-quiet');
+      const toggle = screen.getByRole('button', { name: /^spawn_agent/ });
+      expect(container.querySelector('.tool-progress-quiet')).toBeNull();
+      fireEvent.click(toggle);
+      const quiet = container.querySelector('.tool-details .tool-progress-quiet');
       expect(quiet).toHaveTextContent('');
       await act(async () => {
         await vi.advanceTimersByTimeAsync(15_000);
@@ -4791,6 +4980,8 @@ describe('Preact-owned chat surfaces', () => {
       });
       expect(quiet).toHaveTextContent('updates interrupted');
       expect(quiet).not.toHaveTextContent('quiet');
+      fireEvent.click(toggle);
+      expect(container.querySelector('.tool-progress-quiet')).toBeNull();
     } finally {
       unmount();
       store.dispose();
@@ -4798,185 +4989,97 @@ describe('Preact-owned chat surfaces', () => {
     }
   });
 
-  it('keeps collapsed delegation previews chronological as running statuses transition', async () => {
+  it('keeps repeated waits independently collapsed across group toggles', async () => {
     const store = createStore();
     const tools: ToolCall[] = [
-      {
-        id: 'spawn-early',
-        name: 'spawn_agent',
-        status: 'running',
-        subagentProgress: {
-          seq: 1,
-          state: 'running',
-          callsStarted: 1,
-          callsActive: 1,
-          currentTool: 'alpha',
-        },
-      },
-      {
-        id: 'wait-later',
-        name: 'wait_for_jobs',
-        arguments: '{"run_ids":["r1"]}',
-        status: 'running',
-        subagentProgress: {
-          seq: 2,
-          state: 'running',
-          callsStarted: 2,
-          callsActive: 1,
-          currentTool: 'beta',
-        },
-      },
-      {
-        id: 'spawn-third',
-        name: 'spawn_agent',
-        status: 'done',
-        subagentProgress: {
-          seq: 3,
-          state: 'completed',
-          callsStarted: 3,
-          callsActive: 0,
-          currentTool: 'gamma',
-        },
-      },
-      {
-        id: 'spawn-hidden',
-        name: 'spawn_agent',
-        status: 'running',
-        subagentProgress: {
-          seq: 4,
-          state: 'running',
-          callsStarted: 4,
-          callsActive: 1,
-          currentTool: 'delta',
-        },
-      },
-    ];
-    store.sessions.value[0].messages = [
-      {
-        id: 'delegation-order',
-        role: 'tool-group',
-        content: '',
-        created: Date.now(),
-        tools,
-      },
-    ];
-    const { container } = render(
-      <StoreContext.Provider value={store}>
-        <Transcript />
-      </StoreContext.Provider>,
-    );
-    const previewText = () =>
-      Array.from(
-        container.querySelectorAll(
-          '.tool-group-card > .subagent-row, .tool-group-card > .subagent-targets',
-        ),
-      ).map((row) => {
-        const title = row.querySelector('.subagent-row-title');
-        return title
-          ? `${title.textContent}: ${row.querySelector('.subagent-row-meta')?.textContent}`
-          : row.textContent;
-      });
-    expect(previewText()).toEqual([
-      'Subagent (1): alpha · 1 tool call · 1 active',
-      'wait_for_jobs · running: Waiting for 1 job · beta · 2 tool calls · 1 active · jobs keep running if stopped',
-      'Subagent (2): 3 tool calls',
-    ]);
-
-    await act(() => {
-      const group = store.sessions.peek()[0].messages[0];
-      store.sessionStore.patch('s1', {
-        messages: [
-          {
-            ...group,
-            tools: [
-              {
-                ...tools[0],
-                status: 'done',
-                subagentProgress: {
-                  ...tools[0].subagentProgress!,
-                  state: 'completed',
-                  callsActive: 0,
-                },
-              },
-              ...tools.slice(1),
-            ],
-          },
+      { id: 'spawn', name: 'spawn_agent', status: 'running', arguments: '{"label":"Review"}' },
+      ...['first', 'second'].map((id) => ({
+        id,
+        name: 'wait_agent',
+        status: 'done' as const,
+        agentTargets: [
+          { agentId: 'child-a', label: 'Investigate' },
+          { agentId: 'child-b', label: 'Verify' },
         ],
-      });
-    });
-    expect(previewText()).toEqual([
-      'Subagent (1): 1 tool call',
-      'wait_for_jobs · running: Waiting for 1 job · beta · 2 tool calls · 1 active · jobs keep running if stopped',
-      'Subagent (2): 3 tool calls',
-    ]);
-  });
-
-  it('indicates active delegations hidden by the collapsed preview limit and expands them', () => {
-    const store = createStore();
+      })),
+      { id: 'jobs', name: 'wait_for_jobs', status: 'running' },
+    ];
     store.sessions.value[0].messages = [
-      {
-        id: 'active-overflow',
-        role: 'tool-group',
-        content: '',
-        created: Date.now(),
-        tools: Array.from({ length: 5 }, (_, index) => ({
-          id: `spawn-${index + 1}`,
-          name: 'spawn_agent',
-          status: 'running' as const,
-          subagentProgress: {
-            seq: index + 1,
-            state: 'running' as const,
-            callsStarted: index + 1,
-            callsActive: 1,
-            currentTool: `tool-${index + 1}`,
-          },
-        })),
-      },
+      { id: 'tools', role: 'tool-group', content: '', created: Date.now(), tools },
     ];
     const { container } = render(
       <StoreContext.Provider value={store}>
         <Transcript />
       </StoreContext.Provider>,
     );
-    expect(container.querySelectorAll('.tool-group-card > .subagent-row')).toHaveLength(3);
-    fireEvent.click(
-      screen.getByRole('button', { name: '2 more delegations · 2 running · expand to view' }),
-    );
-    expect(screen.getByRole('button', { name: /5 tool calls/ })).toHaveAttribute(
-      'aria-expanded',
-      'true',
-    );
-    expect(container.querySelectorAll('[data-tool-id^="spawn-"]')).toHaveLength(5);
+    const card = container.querySelector<HTMLElement>('.tool-group-card')!;
+    const group = within(card).getByRole('button', { name: /4 tool calls/ });
+    const expectCollapsed = () => {
+      expect(group).toHaveAttribute('aria-expanded', 'false');
+      expect(within(card).getAllByRole('button')).toEqual([group]);
+      expect(card.querySelector(':scope > .tool-progress')).toBeNull();
+    };
+    expectCollapsed();
+    fireEvent.click(group);
+    const [first, second] = within(card).getAllByRole('button', { name: /^wait_agent/ });
+    expect(within(card).getAllByText('2 subagents')).toHaveLength(2);
+    expect(card.querySelector('.tool-details')).toBeNull();
+    expect(card.querySelector('.tool-progress')).toBeNull();
+    fireEvent.click(first);
+    expect(await within(card).findAllByRole('button', { name: /^Open subagent/ })).toHaveLength(2);
+    expect(
+      [...card.querySelectorAll<HTMLElement>('[data-tool-id]')].map((row) => row.dataset.toolId),
+    ).toEqual(tools.map((tool) => tool.id));
+    fireEvent.click(group);
+    expectCollapsed();
+    fireEvent.click(group);
+    expect(first).toHaveAttribute('aria-expanded', 'true');
+    expect(second).toHaveAttribute('aria-expanded', 'false');
+    expect(within(card).getAllByRole('button', { name: /^Open subagent/ })).toHaveLength(2);
+    fireEvent.click(first);
+    expect(within(card).queryByRole('button', { name: /^Open subagent/ })).not.toBeInTheDocument();
+    store.dispose();
   });
 
-  it('shows a frozen duration beside a completed spawn-agent status', () => {
-    const store = createStore();
-    store.sessions.value[0].messages = [
-      {
-        id: 'spawn-tools',
-        role: 'tool-group',
-        content: '',
-        created: Date.now(),
-        tools: [
-          {
-            id: 'spawn-1',
-            name: 'spawn_agent',
-            status: 'done',
-            resultStatus: 'success',
-            durationMs: 90_000,
-          },
-        ],
-      },
-    ];
-    const { container } = render(
-      <StoreContext.Provider value={store}>
-        <Transcript />
-      </StoreContext.Provider>,
-    );
-    expect(container.querySelector('[data-tool-id="spawn-1"] .tool-status')).toHaveTextContent(
-      '1m30s',
-    );
-  });
+  it.each([
+    { durationMs: undefined, expected: null },
+    { durationMs: 0, expected: null },
+    { durationMs: 999, expected: null },
+    { durationMs: 1_000, expected: '1s' },
+    { durationMs: 90_000, expected: '1m30s' },
+  ])(
+    'shows only the spawn invocation duration ($durationMs ms), not ongoing child time',
+    ({ durationMs, expected }) => {
+      const store = createStore();
+      store.sessions.value[0].messages = [
+        {
+          id: 'spawn-tools',
+          role: 'tool-group',
+          content: '',
+          created: Date.now(),
+          tools: [
+            {
+              id: 'spawn-1',
+              name: 'spawn_agent',
+              status: 'done',
+              resultStatus: 'success',
+              result: '{"status":"running","session_id":"child"}',
+              startedAt: Date.now() - 120_000,
+              durationMs,
+            },
+          ],
+        },
+      ];
+      const { container } = render(
+        <StoreContext.Provider value={store}>
+          <Transcript />
+        </StoreContext.Provider>,
+      );
+      const status = container.querySelector('[data-tool-id="spawn-1"] .tool-status')!;
+      expect(status).toHaveAttribute('aria-label', 'Complete');
+      expect(status.querySelector('.tool-elapsed')?.textContent ?? null).toBe(expected);
+    },
+  );
 
   it('groups completed tool calls compactly and omits redundant role labels', async () => {
     const store = createStore();
@@ -5034,6 +5137,12 @@ describe('Preact-owned chat surfaces', () => {
       ['read_url', 'globe'],
       ['image_generate', 'image'],
       ['spawn_agent', 'bot'],
+      ['wait_agent', 'bot'],
+      ['continue_agent', 'bot'],
+      ['cancel_agent', 'bot'],
+      ['queue_agent', 'bot'],
+      ['wait_for_jobs', 'bot'],
+      ['list_agents', 'bot'],
       ['ask_user', 'message-circle-question'],
       ['server__tool', 'plug'],
       ['webmcp__tool', 'plug'],
@@ -5060,7 +5169,9 @@ describe('Preact-owned chat surfaces', () => {
         <Transcript />
       </StoreContext.Provider>,
     );
-    await userEvent.click(screen.getByRole('button', { name: /15 tool calls/ }));
+    await userEvent.click(
+      screen.getByRole('button', { name: new RegExp(`^${mappings.length} tool calls`) }),
+    );
     const icons = [...container.querySelectorAll('.tool-entry-icon svg')];
     expect(icons).toHaveLength(mappings.length);
     mappings.forEach(([, icon], index) => {
@@ -12791,7 +12902,7 @@ it.each(['spawn_script', 'wait_script', 'cancel_script'])(
   },
 );
 
-describe('script transcript cards', () => {
+describe('script tool rows', () => {
   const code = 'const x = 1;\ntext(x);';
   const label = 'Check **transfer**';
   const script = (
@@ -12854,9 +12965,7 @@ describe('script transcript cards', () => {
         args: { code, label: 'Ignored argument' },
         receipt: { label, cell_id: 's3k9x', status: 'completed', elapsed_ms: 140_606 },
       },
-      title: label,
-      id: 's3k9x',
-      status: 'completed · 2m21s',
+      summary: `s3k9x · ${label}`,
     },
     {
       name: 'spawn_script',
@@ -12864,15 +12973,12 @@ describe('script transcript cards', () => {
         args: { code },
         receipt: { cell_id: 's3k9x', status: 'completed', elapsed_ms: 59_500 },
       },
-      title: 'spawn_script',
-      id: 's3k9x',
-      preview: 'const x = 1; text(x);',
-      status: 'completed · 1m',
+      summary: 's3k9x · const x = 1; text(x);',
     },
     {
       name: 'spawn_script',
       options: { args: { code, label }, transport: 'running' as const },
-      title: label,
+      summary: label,
     },
     {
       name: 'spawn_script',
@@ -12881,69 +12987,56 @@ describe('script transcript cards', () => {
         transport: 'error' as const,
         receipt: { cell_id: '', status: 'failed' },
       },
-      title: label,
+      summary: label,
     },
     {
       name: 'spawn_script',
       options: { args: { code, label: 'Not @valid' }, transport: 'running' as const },
-      title: 'spawn_script',
-      preview: 'const x = 1; text(x);',
+      summary: 'const x = 1; text(x);',
     },
     {
       name: 'spawn_script',
       options: { args: { code, label: 'Two\nlines' }, transport: 'error' as const },
-      title: 'spawn_script',
-      preview: 'const x = 1; text(x);',
+      summary: 'const x = 1; text(x);',
     },
     {
       name: 'wait_script',
       options: { receipt: { label, cell_id: 's3k9x', status: 'completed' } },
-      title: `wait_script(${label})`,
-      id: 's3k9x',
-      status: 'completed',
+      summary: `s3k9x · ${label}`,
     },
     {
       name: 'wait_script',
       options: { receipt: { cell_id: 's3k9x', status: 'unknown' } },
-      title: 'wait_script',
-      id: 's3k9x',
-      status: 'unknown',
+      summary: 's3k9x · unknown',
     },
     {
       name: 'cancel_script',
       options: { receipt: { label, cell_id: 's3k9x', status: 'cancelled' } },
-      title: `cancel_script(${label})`,
-      id: 's3k9x',
-      status: 'cancelled',
+      summary: `s3k9x · ${label} · cancelled`,
     },
     {
       name: 'cancel_script',
       options: { receipt: { cell_id: 's3k9x', status: 'cancelled' } },
-      title: 'cancel_script',
-      id: 's3k9x',
-      status: 'cancelled',
+      summary: 's3k9x · cancelled',
     },
-  ])('shows $title with $id and $status', ({ name, options, title, id, preview, status }) => {
+  ])('shows $name with the ordinary tool summary: $summary', ({ name, options, summary }) => {
     const { store, toggle } = show([group('group', script('call', name, options))]);
     const row = toggle('call');
-    expect(row.querySelector('.script-tool-title')?.textContent).toBe(
-      title === label && name === 'spawn_script' ? `${label}spawn_script` : title,
-    );
-    expect(row.querySelector('.script-tool-name')).toHaveTextContent(name);
-    const headLabel = row.querySelector('.script-tool-label');
-    if (title.includes(label)) expect(headLabel).toHaveTextContent(label);
-    else expect(headLabel).toBeNull();
-    expect(row.querySelector('.script-tool-id')?.textContent).toBe(id);
-    expect(row.querySelector('.script-tool-source')?.textContent).toBe(preview);
-    if (status) expect(row.querySelector('.tool-status')).toHaveAttribute('aria-label', status);
-    expect(row).not.toHaveTextContent('0s');
+    expect(row.querySelector('.tool-name')).toHaveTextContent(name);
+    expect(row.querySelector('.tool-summary')?.textContent).toBe(summary);
+    expect(row.querySelector('.tool-arrow')).toBeNull();
+    if (options.receipt?.status === 'completed') {
+      expect(row.querySelector('.tool-status')).toHaveAttribute('aria-label', 'Complete');
+      expect(row.querySelector('[data-icon="check"]')).not.toBeNull();
+    }
+    expect(row).not.toHaveTextContent(/completed|0s/);
     store.dispose();
   });
 
   it.each([
-    ['yielded', 48_298, true, 'running at 48s', 'Running when observed.'],
+    ['yielded', 48_298, true, 'running when checked', 'Running when observed.'],
     ['running', undefined, false, 'running when checked', 'Running when observed.'],
-    ['cancelling', 3_500, false, 'cancelling at 4s', 'Cancellation pending when observed.'],
+    ['cancelling', 3_500, false, 'cancelling when checked', 'Cancellation pending when observed.'],
     [
       'cancelling',
       undefined,
@@ -12971,11 +13064,10 @@ describe('script transcript cards', () => {
         ),
       ]);
       const button = toggle('observed');
-      expect(button).toHaveAccessibleName(new RegExp(wording));
-      expect(button).toHaveTextContent('◌');
+      expect(button).toHaveAccessibleName(new RegExp(`${wording}$`));
       expect(button).toHaveTextContent(label);
       expect(button).not.toHaveAccessibleName(/complete/i);
-      expect(button.querySelector('.tool-status')).toHaveTextContent('◌');
+      expect(button.querySelector('.tool-status [data-icon="clock"]')).not.toBeNull();
       expect(button.querySelector('.tool-status')).not.toHaveClass('done');
       expect(button.querySelector('[data-icon="check"]')).toBeNull();
       fireEvent.click(button);
@@ -12987,6 +13079,44 @@ describe('script transcript cards', () => {
       store.dispose();
     },
   );
+
+  it('times each script invocation independently of the cell and nested calls', () => {
+    const cell = { cell_id: 's3k9x', elapsed_ms: 140_606 };
+    const { store, toggle, card } = show([
+      group(
+        'scripts',
+        {
+          ...script('spawn', 'spawn_script', { receipt: { ...cell, status: 'yielded' } }),
+          durationMs: 0,
+        },
+        {
+          id: 'child',
+          name: 'shell',
+          parentToolCallId: 'spawn',
+          status: 'done',
+          durationMs: 4_500,
+        },
+        {
+          ...script('wait', 'wait_script', { receipt: { ...cell, status: 'running' } }),
+          durationMs: 12_250,
+        },
+        {
+          ...script('cancel', 'cancel_script', { receipt: { ...cell, status: 'cancelled' } }),
+          durationMs: 999,
+        },
+      ),
+    ]);
+    fireEvent.click(screen.getByRole('button', { name: /3 tool calls/ }));
+    expect(toggle('spawn').querySelector('.tool-elapsed')).toBeNull();
+    expect(toggle('cancel').querySelector('.tool-elapsed')).toBeNull();
+    expect(toggle('wait').querySelector('.tool-elapsed')).toHaveTextContent('12s');
+    expect(toggle('wait')).toHaveTextContent('running when checked');
+    for (const id of ['spawn', 'wait', 'cancel'])
+      expect(toggle(id)).not.toHaveTextContent(/2m21s|0s/);
+    fireEvent.click(toggle('spawn'));
+    expect(card('child').querySelector('.tool-elapsed')).toHaveTextContent('4s');
+    store.dispose();
+  });
 
   it('uses receipt and earlier evidence, never a later spawn or the roster for a finished call', () => {
     const wait = (id: string, cell: string, pending = false, receiptLabel?: string) =>
@@ -13019,6 +13149,7 @@ describe('script transcript cards', () => {
         { cell_id: 's0003', label: 'Live roster 3' },
       ],
     );
+    fireEvent.click(screen.getByRole('button', { name: /5 tool calls/ }));
     expect(toggle('before')).not.toHaveTextContent(label);
     expect(toggle('before')).not.toHaveTextContent('Live roster 1');
     expect(toggle('earlier')).toHaveTextContent(label);
@@ -13055,15 +13186,15 @@ describe('script transcript cards', () => {
         }),
       ),
     ]);
-    const title = toggle('wait').querySelector('.script-tool-title');
-    expect(title?.textContent).toBe('wait_script(Check transfer)');
+    fireEvent.click(screen.getByRole('button', { name: /2 tool calls/ }));
+    const title = toggle('wait').querySelector('.tool-summary');
+    expect(title?.textContent).toBe('s0001 · Check transfer');
     expect(title?.querySelector('bdi')).toHaveTextContent('Check transfer');
-    expect(title?.querySelector('.script-tool-label')).toHaveAttribute('title', 'Check transfer');
-    expect(toggle('spawn').querySelector('.script-tool-source')?.textContent).toBe('text(42)');
+    expect(toggle('spawn').querySelector('.tool-summary')?.textContent).toBe('text(42)');
     store.dispose();
   });
 
-  it('keeps the ordinary group expanded when its first call is suppressed', () => {
+  it('keeps the group expanded when its first call is suppressed', () => {
     const plan: ToolCall = { id: 'plan', name: 'update_plan', status: 'running' };
     const read: ToolCall = { id: 'read', name: 'read_file', status: 'done' };
     const { store, card } = show([group('group', plan, read)]);
@@ -13082,7 +13213,7 @@ describe('script transcript cards', () => {
     store.dispose();
   });
 
-  it('keeps five invocations in order, uncapped, with stable groups and nested calls', () => {
+  it('groups scripts with adjacent tools, preserving order, expansion and nested calls', () => {
     const read = (id: string): ToolCall => ({ id, name: 'read_file', status: 'done' });
     const child: ToolCall = {
       id: 'child-call',
@@ -13128,12 +13259,19 @@ describe('script transcript cards', () => {
       read('tail-2'),
     );
     const { store, container, toggle, card } = show([first, text, second]);
-    const tailToggle = screen.getAllByRole('button', { name: /2 tool calls · read_file/ }).at(-1)!;
+    const firstToggle = screen.getByRole('button', {
+      name: /5 tool calls · spawn_script, read_file, wait_script/,
+    });
+    const tailToggle = screen.getByRole('button', {
+      name: /7 tool calls · wait_for_jobs, wait_script, read_file/,
+    });
+    expect(card('spawn')).toBeNull();
+    expect(card('wait-3')).toBeNull();
+    fireEvent.click(firstToggle);
     fireEvent.click(tailToggle);
+    expect(card('child-call')).toBeNull();
     fireEvent.click(toggle('spawn'));
     expect(within(card('spawn')).getByText(child.name)).toBeVisible();
-    expect(container.querySelectorAll('[data-tool-id="child-call"]')).toHaveLength(1);
-    expect(screen.getByRole('button', { name: /1 more delegation/ })).toBeVisible();
     const final = script('cancel', 'cancel_script', {
       receipt: { cell_id: 's3k9x', status: 'cancelled' },
     });
@@ -13145,33 +13283,26 @@ describe('script transcript cards', () => {
         },
       ];
     });
-    expect(screen.getByRole('button', { name: /3 tool calls · read_file/ })).toBe(tailToggle);
+    expect(screen.getByRole('button', { name: /9 tool calls · wait_for_jobs/ })).toBe(tailToggle);
     expect(tailToggle).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByRole('button', { name: /2 tool calls · read_file/ })).toHaveAttribute(
-      'aria-expanded',
-      'false',
-    );
-    const topCards = [
+    expect(container.querySelectorAll('.tool-group-card')).toHaveLength(2);
+    const rows = [
       ...container.querySelectorAll<HTMLElement>(
-        '.tool-group > article, [data-message-id="comment"]',
+        '.tool-group-entry-body > [data-tool-id], [data-message-id="comment"]',
       ),
     ];
-    expect(
-      topCards.map(
-        (node) =>
-          node.dataset.toolId ||
-          node.dataset.messageId ||
-          node.querySelector('.tool-group-summary')?.textContent,
-      ),
-    ).toEqual([
+    expect(rows.map((node) => node.dataset.toolId || node.dataset.messageId)).toEqual([
       'spawn',
-      '2 tool calls · read_file',
+      'read-1',
+      'read-2',
       'wait-1',
       'wait-2',
       'comment',
-      '4 tool calls · wait_for_jobs',
+      ...delegations.map((tool) => tool.id),
       'wait-3',
-      '3 tool calls · read_file',
+      'tail-1',
+      'tail-2',
+      'tail-3',
       'cancel',
     ]);
     for (const id of ['spawn', 'wait-1', 'wait-2', 'wait-3', 'cancel'])
@@ -13204,6 +13335,7 @@ describe('script transcript cards', () => {
         }),
       ),
     ]);
+    fireEvent.click(screen.getByRole('button', { name: /2 tool calls/ }));
     expect(toggle('modern')).not.toHaveTextContent(/Foreign receipt|s3k9x|running when checked/);
     expect(toggle('legacy')).not.toHaveTextContent(/Legacy label|running when checked/);
     fireEvent.click(toggle('legacy'));

@@ -3,11 +3,10 @@ package serve
 import (
 	"errors"
 	"fmt"
-	"github.com/term-llm/term-llm/internal/app/serve/authorship"
 	"maps"
 	"strings"
-	"time"
 
+	"github.com/term-llm/term-llm/internal/app/serve/authorship"
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/tools"
 )
@@ -127,26 +126,7 @@ func (s *serveServer) appendResponseToolExecStart(runtime *serveRuntime, run *re
 	if s.suppressResponseRunServerToolEvent(runtime, ev.ToolName) {
 		return nil
 	}
-	startedAt := time.Now().UnixMilli()
-	if state.toolStartedAt == nil {
-		state.toolStartedAt = make(map[string]int64)
-	}
-	if previous := state.toolStartedAt[ev.ToolCallID]; previous > 0 {
-		startedAt = previous
-	} else {
-		state.toolStartedAt[ev.ToolCallID] = startedAt
-	}
-	startPayload := map[string]any{
-		"call_id":        ev.ToolCallID,
-		"tool_name":      ev.ToolName,
-		"tool_info":      ev.ToolInfo,
-		"tool_arguments": string(ev.ToolArgs),
-		"started_at":     startedAt,
-	}
-	if ev.ParentToolCallID != "" {
-		startPayload["parent_tool_call_id"] = ev.ParentToolCallID
-	}
-	return run.appendEvent("response.tool_exec.start", startPayload)
+	return run.appendEvent("response.tool_exec.start", state.toolStartedAt.StartPayload(ev))
 }
 
 func (s *serveServer) appendResponseToolExecEnd(runtime *serveRuntime, run *responseRun, state *responseRunStreamState, ev core.Event) error {
@@ -158,31 +138,11 @@ func (s *serveServer) appendResponseToolExecEnd(runtime *serveRuntime, run *resp
 	if suppressed && ev.ToolName != tools.AskUserToolName {
 		return nil
 	}
-	payload := map[string]any{
-		"call_id":   ev.ToolCallID,
-		"tool_name": ev.ToolName,
-		"success":   ev.ToolSuccess,
-	}
-	if startedAt := state.toolStartedAt[ev.ToolCallID]; startedAt > 0 {
-		endedAt := time.Now().UnixMilli()
-		payload["started_at"] = startedAt
-		payload["ended_at"] = endedAt
-		payload["duration_ms"] = max(int64(0), endedAt-startedAt)
-		delete(state.toolStartedAt, ev.ToolCallID)
-	}
-	if !suppressed && ev.ToolInfo != "" {
-		payload["tool_info"] = ev.ToolInfo
-	}
-	if !suppressed && len(ev.ToolArgs) > 0 {
-		payload["tool_arguments"] = string(ev.ToolArgs)
-	}
+	payload := state.toolStartedAt.EndPayload(ev, suppressed)
 	if ev.ToolSuccess && ev.ToolName == tools.AskUserToolName {
 		if summary := askUserResultSummary(ev.ToolOutput); summary != "" {
 			payload["ask_user_summary"] = summary
 		}
-	}
-	if ev.ParentToolCallID != "" {
-		payload["parent_tool_call_id"] = ev.ParentToolCallID
 	}
 	if !suppressed && len(ev.ToolContentParts) > 0 {
 		if parts := s.toolContentPartsPayload(ev.ToolContentParts); len(parts) > 0 {

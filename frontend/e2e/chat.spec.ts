@@ -1,4 +1,4 @@
-import { test, expect, type Page, type Route } from '@playwright/test';
+import { test, expect, type Locator, type Page, type Route } from '@playwright/test';
 
 const viewer = { id: 'alice', name: 'Alice Example', email: 'alice@example.com' };
 const otherAuthor = { id: 'bob', name: 'Bob Example' };
@@ -2247,13 +2247,14 @@ test('multi-user attribution bylines, facepiles and persisted author filter', as
   await expect(page.getByRole('radio', { name: 'Started by me', exact: true })).toBeChecked();
 });
 
-test('script transcript keeps historical status and the short ID visible at narrow widths', async ({
+test('script transcript groups scripts with shell and keeps cell IDs visible', async ({
   page,
-}) => {
-  await page.setViewportSize({ width: 320, height: 800 });
+}, testInfo) => {
+  if (testInfo.project.name === 'mobile') await page.setViewportSize({ width: 320, height: 800 });
   const calls = [
-    { tool_call_id: 'spawn', tool_name: 'spawn_script' },
-    { tool_call_id: 'wait', tool_name: 'wait_script' },
+    { tool_call_id: 'spawn', tool_name: 'spawn_script', duration_ms: 50 },
+    { tool_call_id: 'shell', tool_name: 'shell', duration_ms: 3_000 },
+    { tool_call_id: 'wait', tool_name: 'wait_script', duration_ms: 12_250 },
   ];
   await open(page, 'chat/s1', {
     extraMessages: [
@@ -2267,43 +2268,224 @@ test('script transcript keeps historical status and the short ID visible at narr
         id: 3,
         sequence: 2,
         role: 'tool',
-        parts: calls.map((call) => ({
-          ...call,
-          type: 'tool_result',
-          content_parts: [
-            {
-              type: 'text',
-              text: JSON.stringify({
-                tool_call_id: call.tool_call_id,
-                cell_id: 's3k9x',
-                state_committed: false,
-                status: 'running',
-                elapsed_ms: 48_298,
-                label: 'Check the volume transfer progress and update the report',
-              }),
-            },
-          ],
-        })),
+        parts: calls
+          .filter((call) => call.tool_name !== 'shell')
+          .map(({ tool_call_id, tool_name }) => ({
+            tool_call_id,
+            tool_name,
+            type: 'tool_result',
+            child_calls:
+              tool_call_id === 'wait'
+                ? [{ call_id: 'nested', name: 'shell', status: 'completed', duration_ms: 4_500 }]
+                : [],
+            content_parts: [
+              {
+                type: 'text',
+                text: JSON.stringify({
+                  tool_call_id,
+                  cell_id: 's3k9x',
+                  state_committed: false,
+                  status: 'running',
+                  elapsed_ms: 48_298,
+                  label: 'Check the volume transfer progress and update the report',
+                }),
+              },
+            ],
+          })),
       },
     ],
   });
-  const cards = page.locator('.tool-group > .script-tool');
-  await expect(cards).toHaveCount(2);
-  for (const card of await cards.all()) {
-    const button = card.getByRole('button');
-    await expect(button).toHaveAccessibleName(/s3k9x.*running at 48s/);
-    await expect(button.locator('[data-icon="check"]')).toHaveCount(0);
+  const group = page.getByRole('button', {
+    name: /3 tool calls · spawn_script, shell, wait_script/,
+  });
+  const rows = page.locator('.tool-group-entry .tool-toggle');
+  await expect(group).toHaveAttribute('aria-expanded', 'false');
+  await expect(group.locator('.tool-elapsed')).toHaveText('12s');
+  await expect(page.locator('.tool-toggle:visible')).toHaveCount(0);
+  const lines = await group.locator('.tool-group-summary').evaluate((summary) => {
+    const range = document.createRange();
+    range.selectNodeContents(summary);
+    return new Set([...range.getClientRects()].map((rect) => rect.top)).size;
+  });
+  expect(lines).toBe(1);
+  await group.click();
+  await expect(rows.locator('.tool-name')).toHaveText(calls.map((call) => call.tool_name));
+  await expect(rows.locator('.tool-arrow')).toHaveCount(0);
+  await expect(rows.locator('.tool-elapsed')).toHaveText(['3s', '12s']);
+  for (const button of [rows.first(), rows.nth(2)]) {
+    await expect(button).toHaveAccessibleName(/s3k9x.*running when checked/);
+    await expect(button).not.toContainText('48s');
     const fits = await button.evaluate((element) => {
-      const end = element.getBoundingClientRect().right;
-      return [...element.querySelectorAll('.script-tool-id, .tool-status')].every(
-        (metadata) => metadata.getBoundingClientRect().right <= end,
+      const summary = element.querySelector('.tool-summary')!;
+      const id = document.createRange();
+      id.setStart(summary.querySelector('bdi')!.firstChild!, 0);
+      id.setEnd(id.startContainer, 's3k9x'.length);
+      return (
+        id.getBoundingClientRect().right <= summary.getBoundingClientRect().right &&
+        element.scrollWidth <= element.clientWidth
       );
     });
     expect(fits).toBe(true);
   }
-  const wait = cards.nth(1).getByRole('button');
-  await wait.press('Enter');
-  await expect(cards.nth(1).getByText('Running when observed.')).toBeVisible();
+  await rows.nth(2).press('Enter');
+  await expect(page.getByText('Running when observed.')).toBeVisible();
+  const nested = page.locator('[data-tool-id="wait"] [data-tool-id="nested"]');
+  await expect(nested).toBeVisible();
+  await expect(nested.locator('.tool-elapsed')).toHaveText('4s');
+  await group.click();
+  await expect(page.locator('.tool-toggle:visible')).toHaveCount(0);
+  await group.click();
+  await expect(nested).toBeVisible();
+});
+
+test('agent lifecycle tool rows open single-target children beside the status and reveal details only when opened', async ({
+  page,
+}) => {
+  // Review is the mock's s2, so its shortcut opens a real session.
+  const review = { agent_id: 's2', handle: 'ak7m4', label: 'Review' };
+  const audit = { agent_id: '20261219-164233-1a2b3c4df8ac9841', label: 'Audit' };
+  const shell = { tool_call_id: 'shell', tool_name: 'shell' };
+  const spawn = { tool_call_id: 'spawn', tool_name: 'spawn_agent' };
+  const peek = { tool_call_id: 'peek', tool_name: 'wait_agent' };
+  const wait = { tool_call_id: 'wait', tool_name: 'wait_agent' };
+  const output = 'No issues found.';
+  const peekResult = 'Review is still running.';
+  await open(page, 'chat/s1', {
+    extraMessages: [
+      {
+        id: 2,
+        sequence: 1,
+        role: 'assistant',
+        parts: [
+          { type: 'tool_call', ...shell },
+          { type: 'tool_call', ...spawn },
+          {
+            type: 'tool_call',
+            ...peek,
+            tool_arguments: JSON.stringify({ agent_ids: [review.handle], mode: 'peek' }),
+          },
+          {
+            type: 'tool_call',
+            ...wait,
+            tool_arguments: JSON.stringify({ agent_ids: [review.handle, audit.agent_id] }),
+          },
+        ],
+      },
+      {
+        id: 3,
+        sequence: 2,
+        role: 'tool',
+        parts: [
+          { type: 'tool_result', ...shell },
+          {
+            type: 'tool_result',
+            ...spawn,
+            spawn_agent: {
+              agent_name: 'reviewer',
+              session_id: review.agent_id,
+              handle: review.handle,
+              label: review.label,
+              output,
+            },
+          },
+          {
+            type: 'tool_result',
+            ...peek,
+            agent_targets: [review],
+            content_parts: [{ type: 'text', text: peekResult }],
+          },
+          { type: 'tool_result', ...wait, agent_targets: [review, audit] },
+        ],
+      },
+    ],
+  });
+  // Hold the child lookup so each activation is observable before navigation.
+  let opened = 0;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/v1/sessions?**', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.get('selected_session') !== review.agent_id) return route.fallback();
+    opened++;
+    await held;
+    return route.fallback();
+  });
+  const group = page.getByRole('button', {
+    name: /^4 tool calls · shell, spawn_agent, wait_agent/,
+  });
+  const card = page.getByRole('article').filter({ has: group });
+  const rows = card.getByRole('button', { name: /^(shell|spawn_agent|wait_agent)/ });
+  const links = card.getByRole('button', { name: /^Open subagent: / });
+  const progress = card.locator('.tool-progress:visible');
+  // Each call is an article: shell, spawn, single-target wait, then multi-agent wait.
+  const calls = card.getByRole('article');
+  const [spawnCall, peekCall, waitCall] = [1, 2, 3].map((index) => calls.nth(index));
+  const toggle = (call: Locator) => call.getByRole('button', { name: /^(spawn|wait)_agent/ });
+  const linksIn = (call: Locator) => call.getByRole('button', { name: /^Open subagent: / });
+  await expect(group).toHaveAttribute('aria-expanded', 'false');
+  await expect(rows).toHaveCount(0);
+  await expect(links).toHaveCount(0);
+
+  await group.click();
+  await expect(rows).toHaveCount(4);
+  // Only single-target calls get a shortcut, and it adds no height to the compact row.
+  for (const call of [spawnCall, peekCall])
+    await expect(linksIn(call)).toHaveAccessibleName('Open subagent: Review');
+  await expect(links).toHaveCount(2);
+  await expect(progress).toHaveCount(0);
+  const heights = await Promise.all(
+    [spawnCall, peekCall, waitCall].map(async (call) => (await call.boundingBox())!.height),
+  );
+  expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(1);
+
+  // Clicking elsewhere on the row toggles details, which never repeat the shortcut.
+  for (const [call, detail, progressLines] of [
+    [spawnCall, output, 1],
+    [peekCall, peekResult, 0],
+  ] as const) {
+    const row = toggle(call);
+    await expect(call.getByText(detail, { exact: true })).toBeHidden();
+    await row.click();
+    await expect(row).toHaveAttribute('aria-expanded', 'true');
+    await expect(call.getByText(detail, { exact: true })).toBeVisible();
+    await expect(progress).toHaveCount(progressLines);
+    await expect(linksIn(call)).toHaveCount(1);
+    await row.click();
+    await expect(row).toHaveAttribute('aria-expanded', 'false');
+    await expect(call.getByText(detail, { exact: true })).toBeHidden();
+    await expect(progress).toHaveCount(0);
+  }
+
+  // The multi-agent wait opens by keyboard to one named link per child.
+  await toggle(waitCall).press('Enter');
+  await expect(toggle(waitCall)).toHaveAttribute('aria-expanded', 'true');
+  for (const title of [review.label, audit.label])
+    await expect(
+      waitCall.getByRole('button', { name: `Open subagent: ${title}`, exact: true }),
+    ).toBeVisible();
+  await expect(linksIn(waitCall)).toHaveCount(2);
+
+  // Closing the group hides every row and link, even an open call's.
+  await group.click();
+  await expect(rows).toHaveCount(0);
+  await expect(links).toHaveCount(0);
+  await group.click();
+
+  // Keyboard and pointer both open the child without toggling the row.
+  await toggle(peekCall).focus();
+  await page.keyboard.press('Tab');
+  await expect(linksIn(peekCall)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => opened).toBe(1);
+  await linksIn(spawnCall).click();
+  await expect.poll(() => opened).toBe(2);
+  for (const call of [spawnCall, peekCall])
+    await expect(toggle(call)).toHaveAttribute('aria-expanded', 'false');
+  release();
+  await expect(page).toHaveURL(/\/chat\/2$/);
+  await expect(page.getByText('Second question')).toBeVisible();
 });
 
 test('Activity shows timed agents and jobs alongside script controls without usage help', async ({
@@ -2490,14 +2672,29 @@ test('Activity shows timed agents and jobs alongside script controls without usa
       .getByRole('region', { name: 'Jobs, Earlier', exact: true })
       .getByText('Yesterday’s report'),
   ).toBeVisible();
-  await dialog
-    .getByRole('button', { name: 'Show 2 more earlier subagents', exact: true })
-    .press('Enter');
+  const more = dialog.getByRole('button', { name: 'Show 2 more earlier subagents', exact: true });
+  await more.hover();
+  expect(
+    await more.evaluate((button) => button.clientWidth < button.parentElement!.clientWidth / 2),
+  ).toBe(true);
+  await more.press('Enter');
   await expect(dialog.getByRole('button', { name: /Port to theme tokens/ })).toBeFocused();
   await expect(
     dialog.getByText(/Times count work only|Agent work time excludes time waiting for you/),
   ).toHaveCount(0);
   const scripts = dialog.getByRole('region', { name: 'Scripts', exact: true });
+  await expect(
+    scripts.getByRole('heading', { name: /^Scripts\s*,\s*1 active · 1 done$/i }),
+  ).toBeVisible();
+  await expect(scripts.locator('.activity-duration')).toHaveText(['3s', '1s']);
+  const endOfTimeColumn = (row: Locator) =>
+    row.locator('.activity-duration').evaluate((el) => el.getBoundingClientRect().right);
+  expect(
+    Math.abs(
+      (await endOfTimeColumn(child)) -
+        (await endOfTimeColumn(scripts.locator('.activity-row').last())),
+    ),
+  ).toBeLessThanOrEqual(1);
   await expect(scripts.getByRole('heading', { name: 'Check transfer' })).toBeVisible();
   await expect(scripts.getByRole('heading', { name: 's0002' })).toBeVisible();
   await expect(
@@ -2509,6 +2706,159 @@ test('Activity shows timed agents and jobs alongside script controls without usa
   await expect(dialog).toBeHidden();
   await expect(trigger).toHaveAttribute('aria-expanded', 'false');
   await expect(trigger).toBeFocused();
+});
+
+test('Activity opens a script’s source and delivered output from its row', async ({
+  page,
+}, testInfo) => {
+  const mobile = testInfo.project.name === 'mobile';
+  if (mobile) await page.setViewportSize({ width: 320, height: 720 });
+  const firstLine =
+    'const report = await tools.read_file({ path: "reports/volume-transfer/progress-summary.json" });';
+  const calls = [
+    ['spawn', 'spawn_script', { label: 'Check transfer', code: `${firstLine}\ntext(report.text)` }],
+    ['other', 'spawn_script', { code: 'text("unrelated")' }],
+    ['wait', 'wait_script', { cell_id: 's3k9x' }],
+  ] as const;
+  const results = [
+    ['spawn', 'spawn_script', 's3k9x', 'yielded', 'started\n'],
+    ['other', 'spawn_script', 's0002', 'running', 'unrelated output'],
+    ['wait', 'wait_script', 's3k9x', 'completed', 'done'],
+  ] as const;
+  await mockAPI(page, {
+    extraMessages: [
+      {
+        id: 2,
+        sequence: 1,
+        role: 'assistant',
+        parts: calls.map(([tool_call_id, tool_name, args]) => ({
+          type: 'tool_call',
+          tool_call_id,
+          tool_name,
+          tool_arguments: JSON.stringify(args),
+        })),
+      },
+      {
+        id: 3,
+        sequence: 2,
+        role: 'tool',
+        parts: results.map(([tool_call_id, tool_name, cell_id, status, output]) => ({
+          type: 'tool_result',
+          tool_call_id,
+          tool_name,
+          content_parts: [
+            { type: 'text', text: output },
+            {
+              type: 'text',
+              text: JSON.stringify({ tool_call_id, cell_id, state_committed: false, status }),
+            },
+          ],
+        })),
+      },
+    ],
+  });
+  const now = Date.now();
+  const cell = { started_at: now, has_more_output: false, unsettled_calls: 0 };
+  const cells = [
+    {
+      ...cell,
+      cell_id: 's3k9x',
+      label: 'Check transfer',
+      status: 'completed',
+      live: false,
+      elapsed_ms: 2500,
+      spawn_tool_call_id: 'spawn',
+    },
+    { ...cell, cell_id: 's0002', status: 'running', live: true, elapsed_ms: 1000 },
+  ];
+  await page.route('**/v1/sessions/s1/code-cells', (route) =>
+    route.fulfill({ json: { cells, pending_approvals: [] } }),
+  );
+  await page.route('**/v1/sessions/s1/activity', (route) =>
+    route.fulfill({
+      json: {
+        session_id: 's1',
+        cells,
+        agents: [],
+        jobs: [],
+        agents_availability: 'available',
+        jobs_availability: 'available',
+        agents_partial: false,
+        jobs_partial: false,
+      },
+    }),
+  );
+  await page.goto('./chat/s1');
+  await expect(page.locator('#startupSplash')).toBeHidden();
+  await page.getByRole('button', { name: /^Activity: / }).click();
+  const dialog = page.getByRole('dialog', { name: 'Activity', exact: true });
+  const scripts = dialog.getByRole('region', { name: 'Scripts', exact: true });
+  const opener = scripts.getByRole('button', {
+    name: 'Open script Check transfer (s3k9x)',
+    exact: true,
+  });
+  const row = scripts.locator('.script-cell-row').first();
+  const [rowBox, openerBox] = await Promise.all([row.boundingBox(), opener.boundingBox()]);
+  expect(Math.abs(rowBox!.width - openerBox!.width)).toBeLessThanOrEqual(1);
+  expect(Math.abs(rowBox!.height - openerBox!.height)).toBeLessThanOrEqual(1);
+  await expect(row.locator('.activity-chevron')).toBeVisible();
+
+  // Cancel sits above its row's opener and never opens the script.
+  const cancelled = page.waitForRequest(
+    (request) =>
+      request.method() === 'POST' && request.url().endsWith('/v1/sessions/s1/code-cells/cancel'),
+  );
+  await scripts.getByRole('button', { name: 'Cancel script s0002', exact: true }).click();
+  expect((await cancelled).postDataJSON()).toEqual({ cell_id: 's0002' });
+  const back = dialog.getByRole('button', { name: 'Back to activity', exact: true });
+  await expect(back).toHaveCount(0);
+
+  if (mobile) {
+    // A tap on the row's label lands on the opener stretched beneath it.
+    const label = await scripts.getByRole('heading', { name: 'Check transfer' }).boundingBox();
+    await page.touchscreen.tap(label!.x + label!.width / 2, label!.y + label!.height / 2);
+  } else {
+    await opener.focus();
+    await page.keyboard.press('Enter');
+  }
+  await expect(back).toBeFocused();
+  await expect(dialog.getByRole('heading', { name: 'Check transfer', exact: true })).toBeVisible();
+  await expect(dialog.locator('.activity-detail-meta')).toHaveText('Completed · s3k9x · 3s');
+  const source = dialog.getByRole('region', { name: 'Source', exact: true });
+  const code = source.locator('pre');
+  await expect(code.locator('code.language-javascript')).toContainText(firstLine);
+
+  // The copy control ends the JavaScript label row, clear of code that scrolls on its own.
+  const copy = source.getByRole('button', { name: 'Copy code', exact: true });
+  const [labelBox, codeBox, copyBox] = await Promise.all([
+    source.locator('.tool-details-label').boundingBox(),
+    code.boundingBox(),
+    copy.boundingBox(),
+  ]);
+  expect(copyBox!.y + copyBox!.height).toBeLessThanOrEqual(codeBox!.y);
+  expect(Math.abs(copyBox!.x + copyBox!.width - (codeBox!.x + codeBox!.width))).toBeLessThan(1);
+  expect(
+    Math.abs(copyBox!.y + copyBox!.height / 2 - (labelBox!.y + labelBox!.height / 2)),
+  ).toBeLessThan(1);
+  expect(
+    await code.evaluate((pre) => {
+      pre.scrollLeft = 80;
+      return pre.scrollLeft > 0 && pre.scrollWidth > pre.clientWidth;
+    }),
+  ).toBe(true);
+  expect(await copy.boundingBox()).toEqual(copyBox);
+  expect(await dialog.evaluate((panel) => panel.scrollWidth <= panel.clientWidth)).toBe(true);
+  if (!mobile) {
+    await source.locator('.tool-details-label').hover();
+    await expect.poll(() => copy.evaluate((button) => getComputedStyle(button).opacity)).toBe('1');
+  }
+
+  const output = dialog.getByRole('region', { name: 'Output', exact: true });
+  expect(await output.locator('pre').textContent()).toBe('started\ndone');
+  await expect(dialog).not.toContainText(/unrelated|cell_id|state_committed/);
+  await expect(dialog.getByRole('button', { name: /^(Cancel script|Stop all)/ })).toHaveCount(0);
+  await back.press('Enter');
+  await expect(opener).toBeFocused();
 });
 
 test('web fork shows the stepper and opens durable path notes on a narrow screen', async ({

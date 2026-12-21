@@ -1403,6 +1403,7 @@ func askUserResultSummary(content string) string {
 type sessionMessageProjectionIndex struct {
 	reasoningConfig       *config.ReasoningConfig
 	failedToolCalls       map[string]bool
+	toolDurations         map[toolInvocationKey]int64
 	guardianReviewsByCall map[string][]core.GuardianReview
 	planToolCalls         map[string]bool
 	spawnAgentToolCalls   map[string]bool
@@ -1412,6 +1413,7 @@ type sessionMessageProjectionIndex struct {
 func buildSessionMessageProjectionIndex(msgs []session.Message) sessionMessageProjectionIndex {
 	index := sessionMessageProjectionIndex{
 		failedToolCalls:       make(map[string]bool),
+		toolDurations:         make(map[toolInvocationKey]int64),
 		guardianReviewsByCall: make(map[string][]core.GuardianReview),
 		planToolCalls:         make(map[string]bool),
 		spawnAgentToolCalls:   make(map[string]bool),
@@ -1421,13 +1423,13 @@ func buildSessionMessageProjectionIndex(msgs []session.Message) sessionMessagePr
 			index.parentSessionID = strings.TrimSpace(msg.SessionID)
 		}
 		for _, part := range msg.Parts {
-			index.recordSessionMessagePart(part)
+			index.recordSessionMessagePart(msg.ResponseID, part)
 		}
 	}
 	return index
 }
 
-func (index *sessionMessageProjectionIndex) recordSessionMessagePart(part core.Part) {
+func (index *sessionMessageProjectionIndex) recordSessionMessagePart(responseID string, part core.Part) {
 	if part.Type == core.PartToolCall && part.ToolCall != nil && part.ToolCall.ID != "" {
 		if part.ToolCall.Name == "update_plan" {
 			index.planToolCalls[part.ToolCall.ID] = true
@@ -1437,6 +1439,9 @@ func (index *sessionMessageProjectionIndex) recordSessionMessagePart(part core.P
 		}
 	}
 	if part.Type == core.PartToolResult && part.ToolResult != nil {
+		if part.ToolResult.ID != "" && part.ToolResult.DurationMs > 0 {
+			index.toolDurations[toolInvocationKey{responseID, part.ToolResult.ID}] = part.ToolResult.DurationMs
+		}
 		if part.ToolResult.IsError && part.ToolResult.ID != "" {
 			index.failedToolCalls[part.ToolResult.ID] = true
 		}
@@ -1622,22 +1627,6 @@ func appendSessionMessageToolActivityPart(entry *sessionMessageEntry, p core.Par
 	}
 }
 
-func appendSessionMessageToolCallPart(entry *sessionMessageEntry, p core.Part, index sessionMessageProjectionIndex) {
-	if p.ToolCall != nil {
-		pe := sessionMessagePartEntry{
-			Type:            "tool_call",
-			CreatedAt:       p.CreatedAt,
-			ToolName:        p.ToolCall.Name,
-			ToolCallID:      p.ToolCall.ID,
-			ToolError:       index.failedToolCalls[p.ToolCall.ID],
-			GuardianReviews: append([]core.GuardianReview(nil), index.guardianReviewsByCall[p.ToolCall.ID]...),
-		}
-		if len(p.ToolCall.Arguments) > 0 {
-			pe.ToolArgs = string(p.ToolCall.Arguments)
-		}
-		entry.Parts = append(entry.Parts, pe)
-	}
-}
 func (s *serveServer) appendSessionMessageToolResultPart(entry *sessionMessageEntry, p core.Part, index sessionMessageProjectionIndex) {
 	if p.ToolResult != nil {
 		s.appendSessionMessageToolResult(entry, p.ToolResult, index)

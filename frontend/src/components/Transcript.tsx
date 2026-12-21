@@ -16,7 +16,13 @@ import {
   toolResultPresentation,
   windowTranscript,
 } from '../domain/transcript';
-import { createScriptIndex, isScriptTool, scriptTitle, type ScriptRow } from '../domain/code-mode';
+import {
+  createScriptIndex,
+  isCodeModeTool,
+  isScriptTool,
+  scriptTitle,
+  type ScriptRow,
+} from '../domain/code-mode';
 import { displayLabel } from '../domain/display-label';
 import { useStore } from '../app/context';
 import { Markdown } from './Markdown';
@@ -40,8 +46,14 @@ import { copyText } from '../platform/clipboard';
 import { rebaseHubAssetURL } from '../app/config';
 import type { MarkdownMediaResolver } from '../domain/markdown';
 import { responseActivity } from '../domain/activity';
-import { subagentTargets, subagentTitles, type SubagentTarget } from '../domain/subagent-targets';
-import { SubagentLink, SubagentTargetLinks } from './SubagentLinks';
+import {
+  agentLifecycleTools,
+  soleSubagentTarget,
+  subagentTargets,
+  subagentTitles,
+  type SubagentTarget,
+} from '../domain/subagent-targets';
+import { SubagentLink } from './SubagentLinks';
 import type { AppStore } from '../stores/app-store';
 import {
   TRANSCRIPT_SCROLL_TO_DURABLE_EVENT,
@@ -94,7 +106,6 @@ function toolSummary(tool: ToolCall): string {
     shell: ['description', 'command'],
     web_search: ['query'],
     read_url: ['url'],
-    spawn_agent: ['agent_name', 'prompt', 'model'],
     image_generate: ['prompt', 'size', 'quality'],
   };
   const keys = preferred[tool.name] || Object.keys(args);
@@ -107,10 +118,16 @@ function toolSummary(tool: ToolCall): string {
     )
     .join('\n');
 }
+function isAgentTool(name: string): boolean {
+  return agentLifecycleTools.has(name) || name === 'queue_agent' || name === 'wait_for_jobs';
+}
+
 function toolIcon(name: string): IconName {
   const key = name.toLowerCase();
   // MCP tools are named server__tool (the browser's own, webmcp__tool).
   if (key.includes('__')) return 'plug';
+  if (isCodeModeTool(key)) return 'code';
+  if (isAgentTool(key) || key === 'list_agents') return 'bot';
   return (
     (
       {
@@ -124,7 +141,6 @@ function toolIcon(name: string): IconName {
         glob: 'folder-search',
         read_url: 'globe',
         image_generate: 'image',
-        spawn_agent: 'bot',
         ask_user: 'message-circle-question',
       } as Record<string, IconName>
     )[key] || 'wrench'
@@ -139,34 +155,61 @@ function formatUsage(message: Message): string {
   return `${Number(usage.input_tokens || 0).toLocaleString()} in · ${Number(usage.output_tokens || 0).toLocaleString()} out · ${Number(details.cached_tokens || usage.cached_input_tokens || 0).toLocaleString()} cached`;
 }
 
-const SHELL_TIMER_MINIMUM_MS = 2_000;
+function toolTimerMinimumMs(name: string): number | undefined {
+  const key = name.toLowerCase();
+  if (key === 'shell') return 2_000;
+  if (isCodeModeTool(key) || agentLifecycleTools.has(key) || key === 'wait_for_jobs') return 1_000;
+}
+
+// A receipt can describe a child or cell that's still running. Time only the
+// invocation. For a group, report the longest timed call, not a sum that would
+// double-count parallel tools or a span that would include gaps between calls.
+function completedToolDuration(tools: ToolCall[]): string {
+  let longest = 0;
+  for (const tool of tools) {
+    const minimumMs = toolTimerMinimumMs(tool.name);
+    if (!minimumMs || tool.status === 'running') continue;
+    const ms =
+      tool.durationMs ?? (tool.startedAt && tool.endedAt ? tool.endedAt - tool.startedAt : 0);
+    if (Number.isFinite(ms) && ms >= minimumMs) longest = Math.max(longest, ms);
+  }
+  return longest ? formatElapsedDuration(longest) : '';
+}
+
+// A group times its oldest outstanding call only if every running tool is timed.
+function runningToolStatus(tools: ToolCall[], active = true) {
+  let startedAt = Infinity;
+  let minimumMs = Infinity;
+  for (const tool of tools) {
+    const minimum = toolTimerMinimumMs(tool.name);
+    if (!minimum || !tool.startedAt) return 'running…';
+    startedAt = Math.min(startedAt, tool.startedAt);
+    minimumMs = Math.min(minimumMs, minimum);
+  }
+  return <ElapsedDuration startedAt={startedAt} minimumMs={minimumMs} active={active} />;
+}
 
 function ElapsedDuration({
   startedAt,
-  durationMs,
-  running,
-  active = true,
-  minimumMs = 0,
+  active,
+  minimumMs,
 }: {
-  startedAt?: number;
-  durationMs?: number;
-  running: boolean;
-  active?: boolean;
-  minimumMs?: number;
+  startedAt: number;
+  active: boolean;
+  minimumMs: number;
 }) {
   const label = useRef<HTMLSpanElement>(null);
   const elapsed = useCallback(() => {
-    const ms =
-      running && startedAt ? Math.max(0, Date.now() - startedAt) : Math.max(0, durationMs || 0);
-    return ms < minimumMs ? '' : formatElapsedDuration(ms);
-  }, [durationMs, minimumMs, running, startedAt]);
+    const ms = Date.now() - startedAt;
+    return ms >= minimumMs ? formatElapsedDuration(ms) : '';
+  }, [minimumMs, startedAt]);
   useLayoutEffect(() => {
     const update = () => {
       if (label.current) label.current.textContent = elapsed();
     };
     update();
-    return running && active && startedAt ? subscribeElapsedClock(update) : undefined;
-  }, [active, elapsed, running, startedAt]);
+    return active ? subscribeElapsedClock(update) : undefined;
+  }, [active, elapsed]);
   return (
     <span class="tool-elapsed" ref={label} aria-hidden="true">
       {elapsed()}
@@ -174,7 +217,7 @@ function ElapsedDuration({
   );
 }
 
-function OrderedToolOutput({ tool }: { tool: ToolCall }) {
+export function OrderedToolOutput({ tool }: { tool: ToolCall }) {
   if (!tool.contentParts?.length) return <ToolImages tool={tool} />;
   return (
     <div class="tool-ordered-output">
@@ -228,29 +271,6 @@ function ToolImages({
       })}
     </div>
   );
-}
-
-function progressJobCount(tool: ToolCall): number {
-  try {
-    const args = JSON.parse(tool.arguments || '{}') as Record<string, unknown>;
-    return (
-      (Array.isArray(args.run_ids) ? args.run_ids.length : 0) +
-      (Array.isArray(args.job_ids) ? args.job_ids.length : 0)
-    );
-  } catch {
-    return 0;
-  }
-}
-
-function agentWaitMode(tool: ToolCall): string {
-  try {
-    const mode = JSON.parse(tool.arguments || '{}')?.mode;
-    if (mode === 'peek') return 'Status only';
-    if (mode === 'watch') return 'Completion watch';
-  } catch {
-    // The call is still streaming or has invalid arguments.
-  }
-  return '';
 }
 
 const progressPhaseLabels: Record<string, string> = {
@@ -316,12 +336,6 @@ function subagentChildTargets(store: AppStore, tool: ToolCall): SubagentTarget[]
   return subagentTargets(tool, store.childSessionStore.children.value, store.activeSessionId.value);
 }
 
-function subagentChildSessionIds(store: AppStore, tool: ToolCall): string[] {
-  return subagentChildTargets(store, tool)
-    .map((target) => target.sessionId)
-    .filter(Boolean);
-}
-
 /** Spawn titles told apart across one group, keyed by call ID. */
 function groupSpawnTitles(store: AppStore, tools: ToolCall[]): Map<string, string> {
   const spawns = tools.flatMap((tool) => {
@@ -333,37 +347,34 @@ function groupSpawnTitles(store: AppStore, tools: ToolCall[]): Map<string, strin
   return new Map(spawns.map((spawn, index) => [spawn.id, titles[index]]));
 }
 
-/** Header text for lifecycle calls: assignments, never handles or IDs. */
-function lifecycleToolSummary(store: AppStore, tool: ToolCall): string | undefined {
+function countLabel(count: number, noun: string): string {
+  return count ? `${count} ${noun}${count === 1 ? '' : 's'}` : '';
+}
+
+/** Only assignments, counts and recognized modes belong in a closed agent row. */
+function agentToolSummary(tool: ToolCall, targets: SubagentTarget[]): string {
   const name = tool.name.toLowerCase();
-  if (!['spawn_agent', 'wait_agent', 'continue_agent', 'cancel_agent'].includes(name))
-    return undefined;
-  const titles = subagentTitles(subagentChildTargets(store, tool));
-  if (name === 'wait_agent') return '';
-  return titles.join(', ');
-}
-
-function agentWaitCount(tool: ToolCall, targets: SubagentTarget[]): number {
-  try {
-    const ids: unknown = JSON.parse(tool.arguments || '{}')?.agent_ids;
-    if (Array.isArray(ids)) return Math.max(ids.length, targets.length);
-  } catch {
-    // Streaming or malformed arguments: count the children already resolved.
+  if (name !== 'wait_agent' && name !== 'wait_for_jobs' && name !== 'queue_agent') {
+    return subagentTitles(targets).join(', ');
   }
-  return targets.length;
-}
-
-function agentWaitAction(tool: ToolCall, count: number): string {
-  if (!count) return '';
-  const action =
-    tool.status === 'running'
-      ? 'Waiting for'
-      : tool.status === 'cancelled'
-        ? 'Stopped waiting for'
-        : tool.status === 'error' || tool.resultStatus === 'error'
-          ? 'Failed to wait for'
-          : 'Waited for';
-  return `${action} ${count} ${count === 1 ? 'subagent' : 'subagents'}`;
+  let args: Record<string, unknown> | undefined;
+  try {
+    args = JSON.parse(tool.arguments || '{}');
+  } catch {
+    // Streaming or malformed arguments: only use targets already resolved.
+  }
+  if (name === 'queue_agent') return displayLabel(args?.label) || displayLabel(args?.agent_name);
+  if (name === 'wait_for_jobs') {
+    const runs = Array.isArray(args?.run_ids) ? args.run_ids.length : 0;
+    const jobs = Array.isArray(args?.job_ids) ? args.job_ids.length : 0;
+    return countLabel(runs + jobs, 'job');
+  }
+  const count = Array.isArray(args?.agent_ids) ? args.agent_ids.length : 0;
+  const mode =
+    args?.mode === 'peek' ? 'Status only' : args?.mode === 'watch' ? 'Completion watch' : '';
+  return [countLabel(Math.max(count, targets.length), 'subagent'), mode]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 function subagentActivity(tool: ToolCall): string {
@@ -378,127 +389,60 @@ function subagentActivity(tool: ToolCall): string {
   if (tool.status !== 'running') return '';
   const name = tool.name.toLowerCase();
   if (name === 'spawn_agent') return progressToolLabels.spawn_agent;
-  if (name === 'wait_for_jobs') return 'Waiting for jobs';
   return '';
 }
 
 function SubagentProgressLine({
   tool,
-  labelled = false,
-  tickElapsed = true,
-  spawnTitle,
+  tickElapsed,
+  target,
+  summary,
 }: {
   tool: ToolCall;
-  labelled?: boolean;
-  tickElapsed?: boolean;
-  /** Group-disambiguated spawn title; a scalar so memoized rows stay stable. */
-  spawnTitle?: string;
+  tickElapsed: boolean;
+  target?: SubagentTarget;
+  summary?: string;
 }) {
   const store = useStore();
   const name = tool.name.toLowerCase();
-  const progress = tool.subagentProgress;
   if (name === 'queue_agent') {
     return tool.status === 'done' && tool.resultStatus !== 'error' ? (
       <div class="tool-progress">queued as detached job</div>
     ) : null;
   }
-  if (
-    !['spawn_agent', 'wait_agent', 'continue_agent', 'cancel_agent', 'wait_for_jobs'].includes(name)
-  )
-    return null;
-  // Result metadata only arrives after completion. While a spawn is running,
-  // join its call ID to child provenance instead.
-  const targets = subagentChildTargets(store, tool);
-  const open = (childSessionId: string) =>
-    void store.resolveAndSelectSession(childSessionId, false, { prepend: false });
+  if (!agentLifecycleTools.has(name) && name !== 'wait_for_jobs') return null;
+  const progress = tool.subagentProgress;
   const parts: string[] = [];
-  const activity = subagentActivity(tool);
-  if (name === 'wait_for_jobs') {
-    const count = progressJobCount(tool);
-    if (count > 0) {
-      const action =
-        tool.status === 'running'
-          ? 'Waiting'
-          : tool.status === 'cancelled'
-            ? 'Stopped waiting'
-            : tool.status === 'error' || tool.resultStatus === 'error'
-              ? 'Failed to wait'
-              : 'Waited';
-      parts.push(`${action} for ${count} ${count === 1 ? 'job' : 'jobs'}`);
-    } else if (activity) {
-      parts.push(activity);
+  if (name === 'spawn_agent') {
+    const heading = summary?.split(' · ');
+    for (const value of [target?.agentName, target?.model]) {
+      if (value && !heading?.includes(value) && !parts.includes(value)) parts.push(value);
     }
-  } else if (activity) {
-    parts.push(activity);
   }
-  if (name === 'wait_for_jobs' && activity && !parts.includes(activity) && progress?.currentTool)
-    parts.push(activity);
+  const activity = subagentActivity(tool);
+  if (activity) parts.push(activity);
   if (progress?.callsStarted) {
     const count = `${progress.callsStarted.toLocaleString()}${progress.callsTruncated ? '+' : ''}`;
     parts.push(`${count} tool ${progress.callsStarted === 1 ? 'call' : 'calls'}`);
   }
   if (progress && progress.callsActive > 0) parts.push(`${progress.callsActive} active`);
   if (name === 'wait_for_jobs') parts.push('jobs keep running if stopped');
-  if (name === 'wait_agent') {
-    const mode = agentWaitMode(tool);
-    if (mode) parts.unshift(mode);
-  }
   const running =
     tool.status === 'running' &&
     (!progress || !['completed', 'failed', 'cancelled'].includes(progress.state));
-  const quiet = (
-    <SubagentQuietPeriod
-      lastActivityAt={progress?.lastActivityAt}
-      running={running}
-      active={tickElapsed}
-      interrupted={store.runLivenessUnknown.value}
-    />
-  );
-  if (name === 'spawn_agent') {
-    // Assignment first, then the real template, model and progress.
-    const target = targets[0];
-    const title = spawnTitle || subagentTitles(targets)[0] || 'Subagent';
-    const meta = [target?.agentName, target?.model, ...parts].filter(Boolean);
-    return (
-      <div class="tool-progress subagent-row">
-        <div class="subagent-row-copy">
-          {labelled && <strong class="subagent-row-title">{title}</strong>}
-          <div class="subagent-row-meta">
-            {meta.join(' · ')}
-            {quiet}
-          </div>
-        </div>
-        {labelled && tool.startedAt && (
-          <span>
-            <ElapsedDuration
-              startedAt={tool.startedAt}
-              durationMs={tool.durationMs}
-              running={running}
-              active={tickElapsed}
-            />
-          </span>
-        )}
-        {target?.sessionId && (
-          <SubagentLink title={title} sessionId={target.sessionId} onOpen={open} iconOnly />
-        )}
-      </div>
-    );
-  }
-  const action = name === 'wait_agent' ? agentWaitAction(tool, agentWaitCount(tool, targets)) : '';
-  return parts.length || action || targets.length ? (
-    <div class="tool-progress subagent-targets">
-      {(action || labelled) && (
-        <strong>
-          {action || name}
-          {!action && tool.status === 'running' ? ' · running' : ''}
-          {parts.length ? ': ' : ''}
-        </strong>
-      )}
-      {parts.join(' · ')}
-      {quiet}
-      <SubagentTargetLinks targets={targets} onOpen={open} />
+  const interrupted = running && store.runLivenessUnknown.value;
+  if (!parts.length && !(running && (progress?.lastActivityAt || interrupted))) return null;
+  return (
+    <div class="tool-progress">
+      {parts.length > 0 && <span>{parts.join(' · ')}</span>}
+      <SubagentQuietPeriod
+        lastActivityAt={progress?.lastActivityAt}
+        running={running}
+        active={tickElapsed}
+        interrupted={interrupted}
+      />
     </div>
-  ) : null;
+  );
 }
 
 const Tool = memo(function Tool({
@@ -540,173 +484,120 @@ const Tool = memo(function Tool({
   const script = isScriptTool(tool.name)
     ? scriptTitle(tool, (rosterLabel && rosterLabel.value) || scriptLabel, receipt?.envelope)
     : null;
-  const scriptName = script && <span class="script-tool-name">{tool.name}</span>;
   const stopped = tool.status === 'cancelled';
   const [localExpanded, setLocalExpanded] = useState(store.thinking.detailsExpanded.value);
   const detailsEpoch = store.thinking.detailsEpoch.value;
   useEffect(() => setLocalExpanded(store.thinking.detailsExpanded.peek()), [store, detailsEpoch]);
   const expanded = controlledExpanded ?? localExpanded;
-  const summary = codeMode ? '' : (lifecycleToolSummary(store, tool) ?? toolSummary(tool));
+  const name = tool.name.toLowerCase();
+  const agentTool = isAgentTool(name);
+  const lifecycle = agentLifecycleTools.has(name);
+  const targets = lifecycle ? subagentChildTargets(store, tool) : [];
+  // Only a call naming exactly one resolved child opens it from the row itself.
+  const rowTarget = soleSubagentTarget(tool, targets);
+  const summary = codeMode
+    ? script?.summary
+    : (spawnTitle ?? (agentTool ? agentToolSummary(tool, targets) : toolSummary(tool))).split(
+        '\n',
+      )[0];
+  const agentDetailsResult =
+    agentTool && Boolean(displayTool.contentParts?.length || displayTool.images?.length);
   const failureReason = failed
     ? String(displayTool.result || tool.subagent?.error || '').trim()
     : '';
-  const spawnAgent = tool.name.toLowerCase() === 'spawn_agent';
-  const shell = tool.name.toLowerCase() === 'shell';
-  const finalDurationMs =
-    tool.durationMs ??
-    (tool.startedAt && tool.endedAt ? Math.max(0, tool.endedAt - tool.startedAt) : undefined);
-  const timedTool =
-    (spawnAgent || shell) &&
-    (tool.status === 'running'
-      ? Boolean(tool.startedAt)
-      : finalDurationMs !== undefined && (!shell || finalDurationMs >= SHELL_TIMER_MINIMUM_MS));
+  const duration = completedToolDuration([tool]);
+  // An observation of a live cell belongs to the summary, not a second clock.
+  const observedLive = tool.status === 'done' && !failed && script?.observedLive;
   const transportStatus =
     tool.status === 'running' ? (
-      timedTool ? (
-        <ElapsedDuration
-          startedAt={tool.startedAt}
-          running
-          active={tickElapsed}
-          minimumMs={shell ? SHELL_TIMER_MINIMUM_MS : 0}
-        />
-      ) : (
-        'running…'
-      )
+      runningToolStatus([tool], tickElapsed)
+    ) : observedLive ? (
+      <Icon class="glyph-icon" name="clock" />
     ) : failed ? (
       <>
-        {timedTool && (
-          <>
-            <ElapsedDuration durationMs={finalDurationMs} running={false} />{' '}
-          </>
-        )}
         <Icon class="glyph-icon" name="close" />
         <span class="visually-hidden">Failed</span>
       </>
     ) : stopped ? (
-      <>
-        {timedTool && (
-          <>
-            <ElapsedDuration durationMs={finalDurationMs} running={false} />{' '}
-          </>
-        )}
-        stopped
-      </>
+      'stopped'
     ) : (
       <>
-        {timedTool && (
-          <>
-            <ElapsedDuration durationMs={finalDurationMs} running={false} />{' '}
-          </>
-        )}
         <Icon class="glyph-icon" name="check" />
         <span class="visually-hidden">Complete</span>
       </>
     );
-  const statusLabel =
-    script?.status ||
-    (failed ? 'Failed' : stopped ? 'Stopped' : tool.status === 'done' ? 'Complete' : 'Running');
-  const scriptStopped = script?.cancelled && !script.unsettled;
-  const statusTone =
-    script?.live || scriptStopped
-      ? ''
-      : failed
-        ? 'error'
-        : (script?.status ? script.completed : tool.status === 'done')
-          ? 'done'
-          : '';
+  const statusLabel = observedLive
+    ? undefined // The summary already describes the historical observation.
+    : failed
+      ? 'Failed'
+      : stopped
+        ? 'Stopped'
+        : tool.status === 'done'
+          ? 'Complete'
+          : 'Running';
+  const statusTone = failed ? 'error' : tool.status === 'done' && !observedLive ? 'done' : '';
   if (suppressedTool(tool)) return null;
-  return (
-    <article
-      class={`message tool tool-${tool.status}${script ? ' script-tool' : ''}`}
-      data-tool-id={tool.id}
+  const toggle = (
+    <button
+      class="tool-toggle"
+      type="button"
+      aria-expanded={expanded}
+      onClick={onToggle || (() => setLocalExpanded((value) => !value))}
     >
+      <span class="tool-name">{tool.name}</span>
+      {summary && (
+        <span class="tool-summary" title={script || agentTool ? summary : undefined}>
+          {script ? <bdi>{summary}</bdi> : summary}
+        </span>
+      )}
+      <span class={`tool-status ${statusTone}`} aria-label={statusLabel}>
+        {duration && (
+          <>
+            <span class="tool-elapsed" aria-hidden="true">
+              {duration}
+            </span>{' '}
+          </>
+        )}
+        {transportStatus}
+      </span>
+    </button>
+  );
+  return (
+    <article class={`message tool tool-${tool.status}`} data-tool-id={tool.id}>
       <div class="tool-card">
-        <button
-          class="tool-toggle"
-          type="button"
-          aria-expanded={expanded}
-          onClick={onToggle || (() => setLocalExpanded((value) => !value))}
-        >
-          {script ? (
-            <>
-              <span class="tool-arrow" aria-hidden="true">
-                <Icon name="chevron-right" />
-              </span>
-              <span class="script-tool-title">
-                {tool.name === 'spawn_script' && script.label ? (
-                  <>
-                    <strong class="script-tool-label" title={script.label}>
-                      <bdi>{script.label}</bdi>
-                    </strong>
-                    {scriptName}
-                  </>
-                ) : (
-                  <>
-                    {scriptName}
-                    {script.label && (
-                      <span class="script-tool-label" title={script.label}>
-                        (
-                        <strong>
-                          <bdi>{script.label}</bdi>
-                        </strong>
-                        )
-                      </span>
-                    )}
-                  </>
-                )}
-              </span>
-              {script.id && (
-                <span class="tool-summary script-tool-id" title={script.id}>
-                  {script.id}
-                </span>
-              )}
-              {script.preview && (
-                <span class="tool-summary script-tool-source">{script.preview}</span>
-              )}
-            </>
-          ) : (
-            <>
-              <span class="tool-name">{tool.name}</span>
-              {summary && <span class="tool-summary">{summary.split('\n')[0]}</span>}
-            </>
-          )}
-          <span
-            class={`tool-status ${statusTone}${script ? ' script-tool-status' : ''}`}
-            aria-label={statusLabel}
-          >
-            {script && !script.status && tool.status === 'running' && (
-              <span class="script-tool-pending-dot" aria-hidden="true" />
+        {/* The shortcut is the toggle's sibling, so the row keeps one stable
+            toggle while provenance arrives and never nests buttons. */}
+        {lifecycle ? (
+          <div class="tool-row">
+            {toggle}
+            {rowTarget && (
+              <SubagentLink
+                title={spawnTitle ?? subagentTitles(targets)[0]}
+                sessionId={rowTarget.sessionId}
+                iconOnly
+              />
             )}
-            {script?.status ? (
-              <>
-                {script.live ? (
-                  <span aria-hidden="true">◌ </span>
-                ) : scriptStopped ? (
-                  <span aria-hidden="true">■ </span>
-                ) : failed ? (
-                  <Icon class="glyph-icon" name="close" />
-                ) : script.completed ? (
-                  <Icon class="glyph-icon" name="check" />
-                ) : null}
-                {script.status}
-              </>
-            ) : (
-              transportStatus
-            )}
-          </span>
-          {!!script?.inFlight && (
-            <span class="tool-status script-tool-in-flight">{script.inFlight} running</span>
-          )}
-        </button>
-        <SubagentProgressLine tool={tool} tickElapsed={tickElapsed} spawnTitle={spawnTitle} />
-        {!outputInDetails && <OrderedToolOutput tool={tool} />}
+          </div>
+        ) : (
+          toggle
+        )}
+        {!outputInDetails && !agentTool && <OrderedToolOutput tool={tool} />}
         {expanded && (
           <div class="tool-details">
+            {agentTool && (
+              <SubagentProgressLine
+                tool={tool}
+                tickElapsed={tickElapsed}
+                target={targets[0]}
+                summary={summary}
+              />
+            )}
             <ToolDetails
               tool={tool}
               codeMode={codeMode}
               cellId={script?.id}
-              targets={subagentChildTargets(store, tool)}
+              targets={targets}
+              rowSessionId={rowTarget?.sessionId}
               resolveMedia={resolveMedia}
               failureReason={failureReason}
               textResult={textResult}
@@ -724,7 +615,9 @@ const Tool = memo(function Tool({
                   ) : null;
                 })
               }
-              result={hasDetailsResult && <OrderedToolOutput tool={displayTool} />}
+              result={
+                (hasDetailsResult || agentDetailsResult) && <OrderedToolOutput tool={displayTool} />
+              }
             />
             {nestedTools?.map((child) => (
               <Tool
@@ -754,48 +647,8 @@ function ToolGroup({
   resolveMedia: MarkdownMediaResolver;
   scripts?: ScriptRow;
 }) {
-  const cards = [];
-  let ordinary: ToolCall[] = [];
-  const flush = () => {
-    const visible = ordinary.filter((tool) => !tool.parentToolCallId && !suppressedTool(tool));
-    if (visible.length)
-      cards.push(
-        <OrdinaryToolGroup key={ordinary[0].id} visible={visible} resolveMedia={resolveMedia} />,
-      );
-    ordinary = [];
-  };
-  for (const tool of tools) {
-    if (!isScriptTool(tool.name)) {
-      ordinary.push(tool);
-      continue;
-    }
-    flush();
-    if (tool.parentToolCallId) continue;
-    const script = scripts?.get(tool);
-    cards.push(
-      <Tool
-        key={tool.id}
-        tool={tool}
-        scriptLabel={script?.label}
-        pendingCellId={script?.pendingCellId}
-        nestedTools={script?.children}
-        resolveMedia={resolveMedia}
-      />,
-    );
-  }
-  flush();
-  return <>{cards}</>;
-}
-
-function OrdinaryToolGroup({
-  visible,
-  resolveMedia,
-}: {
-  visible: ToolCall[];
-  resolveMedia: MarkdownMediaResolver;
-}) {
+  const visible = tools.filter((tool) => !tool.parentToolCallId && !suppressedTool(tool));
   const store = useStore();
-  const running = visible.some((tool) => tool.status === 'running');
   const [expanded, setExpanded] = useState(store.thinking.detailsExpanded.value);
   const detailsEpoch = store.thinking.detailsEpoch.value;
   useEffect(() => setExpanded(store.thinking.detailsExpanded.peek()), [store, detailsEpoch]);
@@ -804,34 +657,33 @@ function OrdinaryToolGroup({
     setVisited(true);
     setExpanded((value) => !value);
   }, []);
-  if (visible.length === 1)
+  if (!visible.length) return null;
+  const single = visible.length === 1;
+  const spawnTitles =
+    !single && (expanded || visited) ? groupSpawnTitles(store, visible) : undefined;
+  const renderTool = (tool: ToolCall) => {
+    const script = scripts?.get(tool);
     return (
-      <Tool tool={visible[0]} expanded={expanded} onToggle={toggle} resolveMedia={resolveMedia} />
+      <Tool
+        tool={tool}
+        resolveMedia={resolveMedia}
+        expanded={single ? expanded : undefined}
+        onToggle={single ? toggle : undefined}
+        tickElapsed={single || expanded}
+        spawnTitle={spawnTitles?.get(tool.id)}
+        scriptLabel={script?.label}
+        pendingCellId={script?.pendingCellId}
+        nestedTools={script?.children}
+      />
     );
+  };
+  if (single) return renderTool(visible[0]);
   const names = [...new Set(visible.map((tool) => tool.name))];
-  const stopped = !running && visible.some((tool) => tool.status === 'cancelled');
   const runningTools = visible.filter((tool) => tool.status === 'running');
-  // Delegation progress must remain visible when the ordinary tool group is collapsed.
-  const spawnTitles = groupSpawnTitles(store, visible);
-  const delegations = visible.filter((tool) => {
-    const name = tool.name.toLowerCase();
-    return (
-      tool.subagentProgress ||
-      name === 'wait_for_jobs' ||
-      (['spawn_agent', 'wait_agent', 'continue_agent', 'cancel_agent'].includes(name) &&
-        (tool.status === 'running' || subagentChildSessionIds(store, tool).length > 0))
-    );
-  });
-  const previews = delegations.slice(0, 3);
-  const hiddenPreviews = delegations.slice(previews.length);
-  const hiddenRunning = hiddenPreviews.filter((tool) => tool.status === 'running').length;
-  const runningTimedStartedAt =
-    runningTools.length > 0 &&
-    runningTools.every(
-      (tool) => ['spawn_agent', 'shell'].includes(tool.name.toLowerCase()) && tool.startedAt,
-    )
-      ? Math.min(...runningTools.map((tool) => tool.startedAt!))
-      : undefined;
+  const running = runningTools.length > 0;
+  const stopped = !running && visible.some((tool) => tool.status === 'cancelled');
+  const duration = running ? '' : completedToolDuration(visible);
+  const status = running ? 'Running' : stopped ? 'Stopped' : 'Complete';
   return (
     <article class="tool-group-card">
       <button class="tool-group-toggle" type="button" aria-expanded={expanded} onClick={toggle}>
@@ -844,22 +696,17 @@ function OrdinaryToolGroup({
         </span>
         <span
           class={`tool-status ${running || stopped ? '' : 'done'}`}
-          aria-label={running ? 'Running' : stopped ? 'Stopped' : 'Complete'}
+          aria-label={duration ? `${status}, longest timed call ${duration}` : status}
         >
+          {duration && (
+            <>
+              <span class="tool-elapsed" title="Longest timed call" aria-hidden="true">
+                {duration}
+              </span>{' '}
+            </>
+          )}
           {running ? (
-            runningTimedStartedAt ? (
-              <ElapsedDuration
-                startedAt={runningTimedStartedAt}
-                running
-                minimumMs={
-                  runningTools.every((tool) => tool.name.toLowerCase() === 'shell')
-                    ? SHELL_TIMER_MINIMUM_MS
-                    : 0
-                }
-              />
-            ) : (
-              'running…'
-            )
+            runningToolStatus(runningTools)
           ) : stopped ? (
             'stopped'
           ) : (
@@ -870,39 +717,14 @@ function OrdinaryToolGroup({
           )}
         </span>
       </button>
-      {!expanded &&
-        previews.map((tool) => (
-          <SubagentProgressLine
-            key={tool.id}
-            tool={tool}
-            labelled
-            spawnTitle={spawnTitles.get(tool.id)}
-          />
-        ))}
-      {!expanded && hiddenPreviews.length > 0 && (
-        <div class="tool-progress">
-          <button class="text-action" type="button" onClick={toggle}>
-            {hiddenPreviews.length} more{' '}
-            {hiddenPreviews.length === 1 ? 'delegation' : 'delegations'}
-            {hiddenRunning > 0 ? ` · ${hiddenRunning} running` : ''} · expand to view
-          </button>
-        </div>
-      )}
-      <div class={`tool-group-details ${expanded ? 'open' : ''}`}>
+      <div class="tool-group-details" hidden={!expanded}>
         {(expanded || visited) &&
           visible.map((tool) => (
             <div class="tool-group-entry" key={tool.id}>
               <span class="tool-entry-icon" aria-hidden="true">
                 <Icon class="glyph-icon" name={toolIcon(tool.name)} />
               </span>
-              <div class="tool-group-entry-body">
-                <Tool
-                  tool={tool}
-                  spawnTitle={spawnTitles.get(tool.id)}
-                  tickElapsed={expanded}
-                  resolveMedia={resolveMedia}
-                />
-              </div>
+              <div class="tool-group-entry-body">{renderTool(tool)}</div>
             </div>
           ))}
       </div>

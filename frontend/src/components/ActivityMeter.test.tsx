@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ActivitySnapshot } from '../api/endpoints';
 import { StoreContext } from '../app/context';
+import type { Message, Session, ToolCall } from '../domain/types';
 import { AppStore } from '../stores/app-store';
 import { deferred, testConfig, testSession } from '../stores/store-test-fixtures';
 import { activityCell, activityChild, activitySnapshot } from '../test/activity-fixtures';
@@ -86,6 +87,10 @@ describe('native ActivityMeter', () => {
     expect(within(agents).getByRole('heading')).toHaveTextContent(/^Subagents, 1 active$/);
     expect(within(jobs).getByRole('heading')).toHaveTextContent(/^Jobs, 1 active$/);
     const panel = within(dialog).getByRole('region', { name: 'Scripts' });
+    const scriptsTitle = within(panel).getByRole('heading', {
+      name: /^Scripts,\s*1 active · 1 done$/,
+    });
+    expect(scriptsTitle).toHaveClass('activity-section-title');
     expect(within(panel).getByRole('heading', { name: 'Check transfer' })).toBeVisible();
     expect(within(panel).getByRole('heading', { name: 's0002' })).toBeVisible();
     expect(dialog).not.toHaveTextContent('Usage & timing');
@@ -93,7 +98,7 @@ describe('native ActivityMeter', () => {
     expect(scripts).toHaveBeenCalledWith('parent');
   });
 
-  it('keeps bounded-history chats idle with a coverage caveat', async () => {
+  it('keeps bounded-history chats idle without a routine notice in the sheet', async () => {
     setup();
     store.childSessionStore.activity.value = activitySnapshot({ agents: [], jobs_partial: true });
     mount(<ActivityMeter />);
@@ -105,7 +110,9 @@ describe('native ActivityMeter', () => {
     expect(trigger).toHaveAttribute('data-state', 'idle');
     expect(trigger).toHaveAccessibleName(/Activity may be incomplete or out of date/);
     fireEvent.click(trigger);
-    expect(await screen.findByText(/bounded snapshot/)).toBeVisible();
+    const dialog = await screen.findByRole('dialog', { name: 'Activity' });
+    expect(dialog).toHaveTextContent('Fix navigation');
+    expect(dialog).not.toHaveTextContent(/bounded snapshot/);
   });
 
   it('shows pristine and finished activity as one grey idle head without a zero or partial dot', async () => {
@@ -207,7 +214,7 @@ describe('native ActivitySheet', () => {
     expect(dialog).not.toHaveTextContent('No related activity');
   });
 
-  it('shows all active and finished rows, actual models, accessible states and unavailable coverage', () => {
+  it('shows active and finished rows, actual models, and accessible states without routine notices', () => {
     setup();
     store.childSessionStore.activity.value = activitySnapshot({
       agents: [
@@ -233,8 +240,7 @@ describe('native ActivitySheet', () => {
     expect(screen.getByRole('img', { name: 'Waiting' })).toBeInTheDocument();
     expect(screen.getByRole('img', { name: 'Failed' })).toBeInTheDocument();
     expect(screen.getByText('actual-job-model · Job')).toBeInTheDocument();
-    expect(screen.getByText(/Job activity is unavailable/)).toBeInTheDocument();
-    expect(screen.getByText(/bounded snapshot/)).toBeInTheDocument();
+    expect(screen.queryByText(/Job activity is unavailable|bounded snapshot/)).toBeNull();
     expect(container.querySelector('details')).toBeNull();
     expect(screen.getByRole('button', { name: /Remote report/ })).toBeInTheDocument();
     expect(screen.queryByText(/Advanced/)).toBeNull();
@@ -350,6 +356,185 @@ describe('native ActivitySheet', () => {
   });
 });
 
+describe('script drilldown', () => {
+  const receipt = (id: string, cell: string, status = 'completed') =>
+    JSON.stringify({ tool_call_id: id, cell_id: cell, state_committed: false, status });
+  const call = (
+    id: string,
+    name: string,
+    cell: string,
+    output: string,
+    args: Record<string, unknown> = { cell_id: cell },
+    status = 'completed',
+  ): ToolCall => ({
+    id,
+    name,
+    status: 'done',
+    arguments: JSON.stringify(args),
+    contentParts: [
+      { type: 'text', text: output },
+      { type: 'text', text: receipt(id, cell, status) },
+    ],
+  });
+  const group = (...tools: ToolCall[]): Message => ({
+    id: tools[0].id,
+    role: 'tool-group',
+    content: '',
+    created: 1,
+    tools,
+  });
+  const cell = activityCell({
+    cell_id: 's3k9x',
+    label: 'Check transfer',
+    status: 'completed',
+    live: false,
+  });
+  const open = () => screen.getByRole('button', { name: 'Open script Check transfer (s3k9x)' });
+  const javascript = async (container: Element) => {
+    await waitFor(() => expect(container.querySelector('code.language-javascript')).not.toBeNull());
+    return container.querySelector('code.language-javascript')!.textContent!.trimEnd();
+  };
+
+  function scriptSetup(messages: Message[], cells = [cell], patch: Partial<Session> = {}) {
+    setup();
+    store.sessions.value = [testSession({ id: 'parent', messages, ...patch })];
+    store.activeSessionId.value = 'parent';
+    store.draftActive.value = false;
+    store.childSessionStore.activity.value = activitySnapshot({ agents: [], cells });
+    vi.spyOn(store.endpoints, 'scriptCells').mockResolvedValue({ cells, pending_approvals: [] });
+    return {
+      bodies: vi.spyOn(store.endpoints, 'transcriptBodies'),
+      cancel: vi.spyOn(store.endpoints, 'cancelScripts'),
+    };
+  }
+
+  it('opens the exact cell’s source and delivered output, then restores row focus on Back', async () => {
+    const { bodies, cancel } = scriptSetup([
+      group(
+        call('spawn', 'spawn_script', 's3k9x', 'first\n', { code: 'text("<b>hi</b>")' }, 'yielded'),
+      ),
+      group(call('other', 'spawn_script', 's0002', 'unrelated output', { code: 'text(2)' })),
+      group(call('wait', 'wait_script', 's3k9x', 'second')),
+    ]);
+    const { container } = mount(<ActivitySheet onClose={vi.fn()} />);
+    fireEvent.click(open());
+    expect(screen.getByRole('button', { name: 'Back to activity' })).toHaveFocus();
+    expect(screen.getByRole('heading', { name: 'Check transfer' })).toBeVisible();
+    expect(screen.getByText('Completed · s3k9x · 2s')).toHaveClass('activity-detail-meta');
+    const source = screen.getByRole('region', { name: 'Source' });
+    expect(await javascript(source)).toBe('text("<b>hi</b>")');
+    expect(source.querySelector('b')).toBeNull();
+    const output = screen.getByRole('region', { name: 'Output' });
+    expect(output.querySelector('pre')?.textContent).toBe('first\nsecond');
+    expect(container).not.toHaveTextContent(/unrelated output|text\(2\)|cell_id|state_committed/);
+    expect(screen.queryByRole('button', { name: /Cancel script|Stop all/ })).toBeNull();
+    expect(bodies).not.toHaveBeenCalled();
+    expect(cancel).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Back to activity' }));
+    expect(open()).toHaveFocus();
+  });
+
+  it('shows a live spawn by its call ID before the receipt lands, never by label', async () => {
+    const live = activityCell({
+      cell_id: 's3k9x',
+      label: 'Check transfer',
+      spawn_tool_call_id: 'b',
+    });
+    const spawn = (id: string, code: string): ToolCall => ({
+      id,
+      name: 'spawn_script',
+      status: 'running',
+      arguments: JSON.stringify({ code, label: 'Check transfer' }),
+    });
+    const { bodies } = scriptSetup(
+      [group(spawn('a', 'text("a")'), spawn('b', 'text("b")'))],
+      [live],
+    );
+    const { container } = mount(<ActivitySheet onClose={vi.fn()} />);
+    fireEvent.click(open());
+    expect(await javascript(container)).toBe('text("b")');
+    expect(screen.getByRole('region', { name: 'Output' })).toHaveTextContent('No output yet.');
+    expect(bodies).not.toHaveBeenCalled();
+  });
+
+  it('reads earlier turns without installing them when the spawn is outside loaded history', async () => {
+    const later = group(call('wait', 'wait_script', 's3k9x', 'later'));
+    const { bodies } = scriptSetup([later], [cell], { olderTranscriptAnchors: [10, 20] });
+    const page = deferred<Record<string, unknown>>();
+    bodies.mockReturnValue(page.promise);
+    const { container } = mount(<ActivitySheet onClose={vi.fn()} />);
+    fireEvent.click(open());
+    expect(screen.getByRole('status')).toHaveTextContent('Loading script…');
+    expect(bodies).toHaveBeenCalledWith('parent', [10, 20], expect.any(AbortSignal));
+    await act(async () =>
+      page.resolve({
+        rev: 1,
+        messages: [
+          {
+            id: 10,
+            role: 'assistant',
+            parts: [
+              {
+                type: 'tool_call',
+                tool_name: 'spawn_script',
+                tool_call_id: 'spawn',
+                tool_arguments: JSON.stringify({ code: 'text("early")' }),
+              },
+            ],
+          },
+          {
+            id: 11,
+            role: 'tool',
+            parts: [
+              {
+                type: 'tool_result',
+                tool_name: 'spawn_script',
+                tool_call_id: 'spawn',
+                content_parts: [
+                  { type: 'text', text: 'early ' },
+                  { type: 'text', text: receipt('spawn', 's3k9x', 'yielded') },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(await javascript(container)).toBe('text("early")');
+    const output = screen.getByRole('region', { name: 'Output' });
+    expect(output.querySelector('pre')?.textContent).toBe('early later');
+    expect(store.activeSession.peek()?.messages).toEqual([later]);
+    expect(store.activeSession.peek()?.olderTranscriptAnchors).toEqual([10, 20]);
+  });
+
+  it('cancels the earlier-history read on Back and scope change, and stays brief when it fails', async () => {
+    const { bodies } = scriptSetup([], [cell], { olderTranscriptAnchors: [10] });
+    const signals: AbortSignal[] = [];
+    bodies.mockImplementation((_id, _anchors, signal) => {
+      signals.push(signal!);
+      return new Promise(() => {});
+    });
+    const { unmount } = mount(<ActivitySheet onClose={vi.fn()} />);
+    fireEvent.click(open());
+    fireEvent.click(screen.getByRole('button', { name: 'Back to activity' }));
+    expect(signals[0].aborted).toBe(true);
+    fireEvent.click(open());
+    act(() => {
+      store.childSessionStore.activitySessionId.value = 'other';
+    });
+    expect(signals[1].aborted).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Back to activity' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Scripts' })).toBeNull();
+    unmount();
+    store.childSessionStore.activitySessionId.value = 'parent';
+    bodies.mockRejectedValue(new Error('409'));
+    mount(<ActivitySheet onClose={vi.fn()} />);
+    fireEvent.click(open());
+    expect(await screen.findByText('Couldn’t load the source.')).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Output' })).toBeNull();
+  });
+});
+
 describe('uncertain activity accessibility', () => {
   it('does not claim idle, finished, or no history on a failed first snapshot or incomplete idle snapshot', async () => {
     setup();
@@ -362,6 +547,7 @@ describe('uncertain activity accessibility', () => {
     expect(trigger.querySelector('.activity-count')).toBeNull();
     fireEvent.click(trigger);
     const dialog = await screen.findByRole('dialog', { name: 'Activity' });
+    expect(dialog).toHaveTextContent('Activity could not be refreshed.');
     expect(dialog).not.toHaveTextContent('All finished');
     expect(dialog).not.toHaveTextContent('No related activity in this snapshot');
     store.childSessionStore.activity.value = activitySnapshot({
@@ -683,7 +869,12 @@ describe('ActivitySheet time and turn sections', () => {
     );
     expect(screen.queryByRole('button', { name: /Old task 3/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /Old report 3/ })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Show 2 more earlier subagents' }));
+    const moreAgents = screen.getByRole('button', { name: 'Show 2 more earlier subagents' });
+    expect(moreAgents.querySelector('svg[data-icon="chevron-down"]')).toHaveAttribute(
+      'aria-hidden',
+      'true',
+    );
+    fireEvent.click(moreAgents);
     expect(screen.getByRole('button', { name: /Old task 3/ })).toHaveFocus();
     expect(screen.getByRole('button', { name: /Old task 4/ })).toBeVisible();
     expect(screen.queryByRole('button', { name: /Old report 3/ })).toBeNull();
@@ -707,11 +898,11 @@ describe('ActivitySheet time and turn sections', () => {
     const dialog = screen.getByRole('dialog', { name: 'Activity' });
     expect(dialog).toHaveTextContent('Old scope task');
     expect(dialog).toHaveTextContent('Old scope report');
-    expect(dialog).toHaveTextContent('bounded snapshot');
+    expect(dialog).toHaveTextContent('Agent activity is unavailable.');
     act(() => {
       store.childSessionStore.activitySessionId.value = 'other';
     });
-    expect(dialog).not.toHaveTextContent(/Old scope|bounded snapshot|activity is unavailable/i);
+    expect(dialog).not.toHaveTextContent(/Old scope|activity is unavailable/i);
     expect(dialog).toHaveTextContent('Related activity could not be fully determined.');
     act(() => {
       store.childSessionStore.activity.value = activitySnapshot({

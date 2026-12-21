@@ -130,7 +130,7 @@ func (e *Engine) CodeModeCells(sessionID string) []core.CodeModeCellSummary {
 		if a.done {
 			elapsed = a.ended.Sub(a.started)
 		}
-		result = append(result, core.CodeModeCellSummary{CellID: a.id, Label: a.label, Status: status, WaitingCalls: waiting, Live: live[a.id], StartedAt: a.started.UnixMilli(), ElapsedMS: elapsed.Milliseconds(), HasMoreOutput: len(a.parts) > 0, UnsettledCalls: unsettled, ErrorCode: a.errCode})
+		result = append(result, core.CodeModeCellSummary{CellID: a.id, Label: a.label, Status: status, WaitingCalls: waiting, Live: live[a.id], StartedAt: a.started.UnixMilli(), ElapsedMS: elapsed.Milliseconds(), HasMoreOutput: len(a.parts) > 0, UnsettledCalls: unsettled, ErrorCode: a.errCode, SpawnToolCallID: a.capability.parent})
 		a.mu.Unlock()
 	}
 	core.SortCodeModeCells(result)

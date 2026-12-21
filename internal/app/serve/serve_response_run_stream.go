@@ -32,7 +32,7 @@ type responseRunStreamState struct {
 	model                    string
 	reasoningEffort          string
 	reasoningEffortSet       bool
-	toolStartedAt            map[string]int64
+	toolStartedAt            wire.ToolStartTimes
 }
 
 func newResponseRunStreamState(model, reasoningEffort string) *responseRunStreamState {
@@ -41,7 +41,6 @@ func newResponseRunStreamState(model, reasoningEffort string) *responseRunStream
 		model:              strings.TrimSpace(model),
 		reasoningEffort:    effort,
 		reasoningEffortSet: effort != "",
-		toolStartedAt:      make(map[string]int64),
 	}
 }
 

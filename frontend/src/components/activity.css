@@ -4,6 +4,10 @@
 }
 
 .activity-panel.modal {
+  --activity-row-gap: 12px;
+  --activity-label-inset: calc(24px + var(--activity-row-gap));
+  --activity-time-inset: calc(16px + var(--activity-row-gap));
+
   box-sizing: border-box;
   width: min(100%, 520px);
   max-height: 82dvh;
@@ -95,7 +99,7 @@
   min-height: 44px;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--activity-row-gap);
   border: 0;
   border-bottom: 1px solid var(--border);
   background: transparent;
@@ -104,12 +108,10 @@
   text-decoration: none;
   text-align: left;
   font: inherit;
-  cursor: pointer;
-  border-radius: 0;
 }
 
-.activity-row:hover {
-  background: var(--surface-2);
+.activity-row:not(button) {
+  padding-inline-end: var(--activity-time-inset);
 }
 
 .activity-copy {
@@ -175,23 +177,92 @@
   padding-block: 8px;
 }
 
-.activity-more {
-  display: block;
+.activity-more,
+.script-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   box-sizing: border-box;
-  width: 100%;
+  min-width: 44px;
   min-height: 44px;
-  text-align: left;
-  font: inherit;
-  font-size: 12.5px;
-  color: var(--text-muted);
-  background: transparent;
+  padding: 0 8px;
   border: 0;
-  padding: 4px 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.activity-more {
+  gap: 4px;
+
+  /* The disclosure text lines up with the row labels. */
+  margin-inline-start: calc(var(--activity-label-inset) - 26px);
+  font-size: 12.5px;
+}
+
+.activity-more svg {
+  width: 14px;
+  height: 14px;
+}
+
+button.activity-row,
+.activity-more,
+.script-action,
+.script-cell-open {
+  position: relative;
+  isolation: isolate;
   cursor: pointer;
 }
 
-.activity-more:hover {
-  background: var(--surface-2);
+/* A script row opens from anywhere except its own controls, which sit above the opener. */
+.activity-row.script-cell-row {
+  position: relative;
+  padding-inline-end: 0;
+}
+
+.script-cell-open {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+.script-cell-row .script-action {
+  z-index: 1;
+}
+
+.script-action:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+@media (hover: hover) {
+  /* Keep the row separator square while the hover wash softens around the content. */
+  :where(
+      button.activity-row,
+      .activity-more,
+      .script-action:enabled,
+      .script-cell-open
+    ):hover::before {
+    position: absolute;
+    z-index: -1;
+    inset: 6px 0;
+    border-radius: var(--radius-md);
+    background: color-mix(in oklab, var(--text) 5%, transparent);
+    pointer-events: none;
+    content: '';
+  }
+
+  button.activity-row:hover::before,
+  .script-cell-open:hover::before {
+    inset: 3px -6px;
+  }
 }
 
 .activity-state {
@@ -241,14 +312,6 @@
   display: block;
   width: 16px;
   height: 16px;
-}
-
-.activity-row:not(button) {
-  cursor: default;
-}
-
-.activity-row:not(button):hover {
-  background: transparent;
 }
 
 .activity-panel .activity-notice {
@@ -335,9 +398,9 @@ h4.activity-section-title {
   letter-spacing: normal;
 }
 
-/* End where the time column ends: rows reserve a 16px chevron plus 12px gap. */
+/* End where the time column ends, before the trailing chevron slot. */
 .activity-section-count {
-  padding-right: 28px;
+  padding-inline-end: var(--activity-time-inset);
   font-size: 12px;
   font-weight: 500;
   letter-spacing: 0;
@@ -362,7 +425,8 @@ h4.activity-section-title {
   height: 16px;
 }
 
-.activity-output {
+.activity-output,
+.script-detail .tool-result {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   max-height: 260px;
@@ -372,6 +436,35 @@ h4.activity-section-title {
   border-radius: var(--radius-md);
   background: var(--surface-2);
   color: var(--text);
+}
+
+/* The source's copy control ends the JavaScript label row instead of covering
+   code, which scrolls on its own beneath it. */
+.script-source {
+  position: relative;
+}
+
+.script-source .tool-details-label {
+  display: flex;
+  align-items: center;
+  min-height: 28px;
+  margin: 0;
+  padding-inline-end: 34px;
+}
+
+.script-detail .script-source pre {
+  position: static;
+}
+
+.script-detail .script-source .code-copy-btn {
+  top: 0;
+  right: 0;
+}
+
+@media (hover: hover) {
+  .script-source:hover .code-copy-btn {
+    opacity: 1;
+  }
 }
 
 .activity-detail h3 {
@@ -390,54 +483,86 @@ h4.activity-section-title {
   overflow-wrap: anywhere;
 }
 
-.script-cells {
-  margin-block: 12px;
-}
-
-.script-cells-heading,
-.script-cell-heading {
+.script-cells-heading {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
+  margin-top: 16px;
 }
 
-.script-cells button {
-  min-height: 44px;
-  white-space: normal;
+.script-cells-heading:has(.script-action) {
+  margin-top: 4px;
 }
 
-.script-cell {
-  padding-block: 12px;
+.script-cells-heading .activity-section-title {
+  flex: 1;
+  margin-top: 0;
+}
+
+.script-cells-heading:has(.script-action) .activity-section-count {
+  padding-inline-end: 0;
+}
+
+.script-cell:not(:last-child) {
   border-bottom: 1px solid var(--border);
 }
 
-.script-cell-identity {
-  min-width: 0;
-  overflow-wrap: anywhere;
+.script-cell-row {
+  border-bottom: 0;
+  padding-block: 5px;
 }
 
-.script-cell-identity h4 {
+.script-cell-row .activity-label {
   margin: 0;
 }
 
-.script-cell-identity code {
-  display: block;
-  color: var(--text-muted);
+.script-cell-row .activity-time {
+  min-width: 40px;
 }
 
-.script-cell p {
-  font-size: 0.85rem;
-  color: var(--text-muted);
+.script-cell-meta {
+  white-space: normal;
+}
+
+.script-cell-id {
+  white-space: nowrap;
+}
+
+.script-cell-id code {
+  display: inline-block;
+  max-width: 12ch;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+}
+
+.activity-panel .script-cell-notes,
+.script-approval {
+  margin: 0 0 8px var(--activity-label-inset);
+  font-size: 12px;
+  line-height: 1.4;
 }
 
 .script-approval pre {
+  margin: 4px 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   max-height: 160px;
   overflow: auto;
+  color: var(--text-muted);
+}
+
+.script-approval-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .script-approval .btn {
-  margin: 4px;
+  min-height: 44px;
+  max-width: 100%;
+  padding: 4px 10px;
+  font-size: inherit;
+  white-space: normal;
 }
