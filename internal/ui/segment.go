@@ -56,13 +56,14 @@ type ReasoningSegment struct {
 // Segment represents a discrete unit in the response stream (text or tool)
 type Segment struct {
 	Type           SegmentType
-	Text           string               // For text segments: markdown content (finalized on completion)
-	Rendered       string               // For text segments: cached rendered markdown
-	ToolCallID     string               // For tool segments: unique ID for this invocation
-	ToolName       string               // For tool segments
-	ToolInfo       string               // For tool segments: additional context
-	ToolArgs       json.RawMessage      // Raw args JSON, stored for expanded rendering
-	CodeMode       *CodeModeReceipt     // Bounded script observation, not a live cell roster
+	Text           string           // For text segments: markdown content (finalized on completion)
+	Rendered       string           // For text segments: cached rendered markdown
+	ToolCallID     string           // For tool segments: unique ID for this invocation
+	ToolName       string           // For tool segments
+	ToolInfo       string           // For tool segments: additional context
+	ToolArgs       json.RawMessage  // Raw args JSON, stored for expanded rendering
+	CodeMode       *CodeModeReceipt // Bounded script observation, not a live cell roster
+	scriptArgs     *codeModeArguments
 	Guardian       *tools.GuardianEvent // Guardian review for this exact tool invocation
 	ToolStatus     ToolStatus           // For tool segments
 	ToolExpandHint bool                 // Show one-time "CTRL+e to expand" discovery hint
@@ -77,7 +78,6 @@ type Segment struct {
 	DiffRendered   string               // For diff segments: cached rendered output
 	DiffWidth      int                  // For diff segments: width when rendered (for cache invalidation)
 	Flushed        bool                 // True if this segment has been printed to scrollback
-
 	// Streaming text accumulation (O(1) append instead of O(n) string concat)
 	TextBuilder *strings.Builder // Used during streaming; nil when Complete
 
@@ -103,7 +103,7 @@ type Segment struct {
 	SubagentStatus          string
 	SubagentLabel           string         // Assignment from spawn arguments; untrusted plain text
 	SubagentHandle          string         // Compact parent-scoped address; used only to match references
-	AgentTargetInfo         string         // Lifecycle row targets named by known spawn labels
+	LifecycleTargetInfo     string         // Lifecycle targets named by known labels
 	SubagentToolCalls       int            // Number of tool calls made by subagent
 	SubagentTotalTokens     int            // Total tokens used by subagent
 	SubagentHasProgress     bool           // True if we have progress from this subagent
@@ -293,7 +293,7 @@ func renderToolSegmentBase(seg *Segment, wavePos int, width int, expanded bool) 
 		}
 	}
 	toolName := terminaltext.SanitizeSingleLine(seg.ToolName)
-	info := terminaltext.SanitizeSingleLine(cmp.Or(seg.AgentTargetInfo, seg.ToolInfo))
+	info := terminaltext.SanitizeSingleLine(cmp.Or(seg.LifecycleTargetInfo, seg.ToolInfo))
 	expandedShellInfo := ""
 	if expanded && seg.ToolName == "shell" && len(seg.ToolArgs) > 0 {
 		var args tools.ShellArgs
@@ -410,7 +410,7 @@ func RenderToolCallFromPartWithStatus(tc *core.ToolCall, width int, expanded boo
 	if tc == nil {
 		return ""
 	}
-	if rendered, ok := RenderCodeModeToolCall(tc, nil, width, expanded, status); ok {
+	if rendered, ok := RenderCodeModeToolCall(tc, nil, width, expanded, status, CodeModeRenderOptions{}); ok {
 		return rendered
 	}
 	if tc.Name == planpkg.ToolName && status != ToolError {

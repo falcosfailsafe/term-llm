@@ -49,7 +49,7 @@ func TestPrepareApprovalRequestSupportsStateRecoveryWithoutTransport(t *testing.
 	if len(prompts) != 1 || prompts[0].ApprovalID != prompt.ApprovalID {
 		t.Fatalf("recoverable prompts = %#v", prompts)
 	}
-	if err := rt.submitApproval(prompt.ApprovalID, 0, false, false); err != nil {
+	if err := rt.submitApproval("", prompt.ApprovalID, 0, false, false); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -103,7 +103,7 @@ func TestServeApprovalRequiresExplicitBreakerResume(t *testing.T) {
 	if len(firstPrompts) != 1 || !firstPrompts[0].ResumeAutoAvailable {
 		t.Fatalf("first pending prompt = %#v", firstPrompts)
 	}
-	if err := rt.submitApproval(firstPrompts[0].ApprovalID, 0, false, false); err != nil {
+	if err := rt.submitApproval("", firstPrompts[0].ApprovalID, 0, false, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := <-firstDone; err != nil {
@@ -191,7 +191,7 @@ func TestAwaitWorkspaceApprovalUsesDedicatedWebPrompt(t *testing.T) {
 	if got := prompts[0].Options[2]; got.Choice != "deny" || got.Description != "Do not allow access." {
 		t.Fatalf("workspace deny option = %#v", got)
 	}
-	if err := rt.submitApproval(prompts[0].ApprovalID, 0, false, false); err != nil {
+	if err := rt.submitApproval("", prompts[0].ApprovalID, 0, false, false); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -242,7 +242,7 @@ func TestAwaitWorkspaceApprovalPausesResponseTimeoutWhileWaiting(t *testing.T) {
 	if len(prompts) != 1 {
 		t.Fatalf("pending workspace prompts = %#v", prompts)
 	}
-	if err := rt.submitApproval(prompts[0].ApprovalID, 0, false, false); err != nil {
+	if err := rt.submitApproval("", prompts[0].ApprovalID, 0, false, false); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -318,7 +318,7 @@ func TestAwaitApproval_WithTransport_EmitsEventAndBlocks(t *testing.T) {
 		t.Fatal("no 'once' option found")
 	}
 
-	if err := rt.submitApproval(approvalID, onceIdx, false, false); err != nil {
+	if err := rt.submitApproval("", approvalID, onceIdx, false, false); err != nil {
 		t.Fatalf("submitApproval failed: %v", err)
 	}
 
@@ -407,7 +407,7 @@ func TestSubmitApproval_DenyFlow(t *testing.T) {
 	approvalID := prompts[0].ApprovalID
 
 	// Submit as cancelled (deny)
-	if err := rt.submitApproval(approvalID, 0, true, false); err != nil {
+	if err := rt.submitApproval("", approvalID, 0, true, false); err != nil {
 		t.Fatalf("submitApproval failed: %v", err)
 	}
 
@@ -424,7 +424,7 @@ func TestSubmitApproval_DenyFlow(t *testing.T) {
 
 func TestSubmitApproval_NotPending(t *testing.T) {
 	rt := newTestRuntime()
-	err := rt.submitApproval("nonexistent", 0, false, false)
+	err := rt.submitApproval("", "nonexistent", 0, false, false)
 	if err != errServeApprovalNotPending {
 		t.Errorf("expected errServeApprovalNotPending, got %v", err)
 	}
@@ -454,14 +454,14 @@ func TestSubmitApproval_AlreadyAnswered(t *testing.T) {
 	approvalID := prompts[0].ApprovalID
 
 	// First submit should succeed
-	if err := rt.submitApproval(approvalID, 0, true, false); err != nil {
+	if err := rt.submitApproval("", approvalID, 0, true, false); err != nil {
 		t.Fatalf("first submit failed: %v", err)
 	}
 
 	<-done
 
 	// Second submit should fail
-	err := rt.submitApproval(approvalID, 0, true, false)
+	err := rt.submitApproval("", approvalID, 0, true, false)
 	if err == nil {
 		t.Error("expected error on double submit")
 	}

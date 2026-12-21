@@ -195,7 +195,12 @@ func (msg AgentBarrierMsg) Update(visible *Model) tea.Cmd {
 				msg.releasePrepared()
 				break
 			}
-			if err := c.model.applyAgentBarrierPrepared(msg.prepared); err != nil {
+			id, eng := c.model.SessionID(), c.model.engine
+			err := c.model.applyAgentBarrierPrepared(msg.prepared)
+			if c.model == visible {
+				cmds = append(cmds, visible.syncScriptStatus(visible, msg, id, eng))
+			}
+			if err != nil {
 				msg.releasePrepared()
 				cmds = append(cmds, c.failed(visible, err))
 				break

@@ -60,7 +60,7 @@ func TestChatCtrlETogglesScriptSourceAndObservedOutput(t *testing.T) {
 			}
 			updated, _ = m.Update(streamEventMsg{event: ui.ToolStartEvent("toggle-script", "spawn_script", "fresh async JavaScript cell", args)})
 			m = updated.(*Model)
-			const envelope = `{"cell_id":"cell-toggle","status":"yielded","elapsed_ms":15000,"max_wait":60}`
+			const envelope = `{"cell_id":"cell-toggle","label":"Check toggle","status":"yielded","elapsed_ms":15000,"max_wait":60}`
 			end := ui.ToolEndEvent("toggle-script", "spawn_script", "fresh async JavaScript cell", true)
 			end.ToolOutput = envelope
 			end.ToolContentParts = []core.ToolContentPart{
@@ -71,7 +71,7 @@ func TestChatCtrlETogglesScriptSourceAndObservedOutput(t *testing.T) {
 			m = updated.(*Model)
 
 			collapsed := ui.StripANSI(m.View().Content)
-			if m.toolsExpanded || !strings.Contains(collapsed, "spawn_script") || !strings.Contains(collapsed, "running") {
+			if m.toolsExpanded || !strings.Contains(collapsed, "spawn_script") || !strings.Contains(collapsed, "running at 15s") || !strings.Contains(collapsed, "Check toggle") {
 				t.Fatalf("script should start collapsed with observed lifecycle: %q", collapsed)
 			}
 			for _, hidden := range []string{"JavaScript source", "const marker", "unique observed output"} {

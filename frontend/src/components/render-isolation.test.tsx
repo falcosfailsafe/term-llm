@@ -7,6 +7,7 @@ import { testConfig, testSession } from '../stores/store-test-fixtures';
 import { initialProjection } from '../domain/response';
 import type { DiffFile } from '../domain/types';
 import { observeRenders } from '../test/render-counts';
+import { activityCell, activitySnapshot } from '../test/activity-fixtures';
 import { Transcript } from './Transcript';
 import { Sidebar } from './Sidebar';
 import { DiffSidebar } from './Panels';
@@ -206,6 +207,68 @@ describe('render isolation', () => {
     await act(() => textUpdate(store, 's1', 'next'));
     expect(counts.count('MessageRow:s1-a')).toBeGreaterThan(0);
     for (const id of ['u1', 'a1', 't1']) expect(counts.count(`MessageRow:${id}`)).toBe(0);
+  });
+
+  it('updates only the affected pending script card when roster labels change', async () => {
+    const store = createStore();
+    store.sessions.value = [
+      testSession({
+        messages: [
+          {
+            id: 'completed-script',
+            role: 'tool-group',
+            content: '',
+            created: 1,
+            tools: [{ id: 'completed', name: 'spawn_script', status: 'done' }],
+          },
+          {
+            id: 'pending-script',
+            role: 'tool-group',
+            content: '',
+            created: 2,
+            tools: [
+              {
+                id: 'pending',
+                name: 'wait_script',
+                status: 'running',
+                arguments: '{"cell_id":"s0001"}',
+              },
+            ],
+          },
+        ],
+      }),
+    ];
+    const poll = (label: string, elapsed: number) => {
+      store.childSessionStore.activity.value = activitySnapshot({
+        session_id: 's1',
+        cells: [
+          activityCell({ cell_id: 's0001', label, elapsed_ms: elapsed }),
+          activityCell({ cell_id: 's0002', label: `Unrelated ${elapsed}` }),
+        ],
+      });
+    };
+    poll('Initial label', 1);
+    const counts = observe();
+    render(
+      <StoreContext.Provider value={store}>
+        <Transcript />
+      </StoreContext.Provider>,
+    );
+    expect(screen.getByText('Initial label')).toBeVisible();
+    counts.clear();
+    await act(() => poll('Initial label', 2));
+    expect(counts.count('Tool')).toBe(0);
+    await act(() => poll('Updated label', 3));
+    expect(screen.getByText('Updated label')).toBeVisible();
+    expect(counts.count('Tool')).toBe(1);
+    expect(counts.count('MessageRow:completed-script')).toBe(0);
+    expect(counts.count('MessageRow:pending-script')).toBe(0);
+    counts.clear();
+    await act(() => textUpdate(store, 's1', 'Streamed text'));
+    expect(screen.getByText('Streamed text')).toBeVisible();
+    expect(counts.count('MessageRow:completed-script')).toBe(0);
+    expect(counts.count('MessageRow:pending-script')).toBe(0);
+    store.dispose();
   });
 
   it('keeps stable rows in the active turn isolated and copies the latest full response', async () => {

@@ -119,6 +119,7 @@ This agent is judged by completed useful actions, not intentions.
 
 ## Code mode
 
+Give long-running cells a short `label`.
 Use `spawn_script` for multi-step tool composition; retain direct tools for single
 calls, discovery and lifecycle controls. Up to eight cells can run per session.
 Each cell has fresh JavaScript globals. `wait_script` observes its handle without

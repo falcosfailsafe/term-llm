@@ -23,7 +23,7 @@ function harness() {
 }
 
 describe('ChildSessionStore activity snapshot', () => {
-  it('keeps background reconciliation active for scripts hidden from the Activity dialog', () => {
+  it('keeps background activity reconciliation active for live scripts', () => {
     const { store } = harness();
     store.activity.value = activitySnapshot({ agents: [], cells: [activityCell()] });
     expect(store.activityActive.value).toBe(true);

@@ -15,6 +15,7 @@ import type { Session } from '../domain/types';
 import { Icon } from './Icon';
 import { Overlay } from './Overlay';
 import { ActivityJobDetailView } from './ActivityJobDetailView';
+import { ScriptCells } from './ScriptCells';
 import './activity.css';
 
 function LifecycleIcon({ name }: { name: string }) {
@@ -225,6 +226,7 @@ export function ActivitySheet({ onClose }: { onClose: () => void }) {
   const snapshot = childStore.activity.value;
   const scopedSnapshot = snapshot?.session_id === scope ? snapshot : null;
   const chat = scopedSnapshot?.active;
+  const scriptRoster = scopedSnapshot?.cells;
   const session = store.activeSession.value;
   const showRoot = session?.id === scope && !store.draftActive.value;
   const anchor = chat?.turn_started_at;
@@ -405,7 +407,10 @@ export function ActivitySheet({ onClose }: { onClose: () => void }) {
               )
             )}
           </div>
-          {!rows.length && (
+          {!!scriptRoster?.length && (
+            <ScriptCells key={scope} sessionId={scope} roster={scriptRoster} />
+          )}
+          {!rows.length && !scriptRoster?.length && (
             <p class="activity-notice">
               {uncertain
                 ? 'Related activity could not be fully determined.'

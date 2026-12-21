@@ -2247,7 +2247,68 @@ test('multi-user attribution bylines, facepiles and persisted author filter', as
   await expect(page.getByRole('radio', { name: 'Started by me', exact: true })).toBeChecked();
 });
 
-test('Activity shows timed agents and jobs without scripts or usage help', async ({ page }) => {
+test('script transcript keeps historical status and the short ID visible at narrow widths', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  const calls = [
+    { tool_call_id: 'spawn', tool_name: 'spawn_script' },
+    { tool_call_id: 'wait', tool_name: 'wait_script' },
+  ];
+  await open(page, 'chat/s1', {
+    extraMessages: [
+      {
+        id: 2,
+        sequence: 1,
+        role: 'assistant',
+        parts: calls.map((call) => ({ ...call, type: 'tool_call' })),
+      },
+      {
+        id: 3,
+        sequence: 2,
+        role: 'tool',
+        parts: calls.map((call) => ({
+          ...call,
+          type: 'tool_result',
+          content_parts: [
+            {
+              type: 'text',
+              text: JSON.stringify({
+                tool_call_id: call.tool_call_id,
+                cell_id: 's3k9x',
+                state_committed: false,
+                status: 'running',
+                elapsed_ms: 48_298,
+                label: 'Check the volume transfer progress and update the report',
+              }),
+            },
+          ],
+        })),
+      },
+    ],
+  });
+  const cards = page.locator('.tool-group > .script-tool');
+  await expect(cards).toHaveCount(2);
+  for (const card of await cards.all()) {
+    const button = card.getByRole('button');
+    await expect(button).toHaveAccessibleName(/s3k9x.*running at 48s/);
+    await expect(button.locator('[data-icon="check"]')).toHaveCount(0);
+    const fits = await button.evaluate((element) => {
+      const end = element.getBoundingClientRect().right;
+      return [...element.querySelectorAll('.script-tool-id, .tool-status')].every(
+        (metadata) => metadata.getBoundingClientRect().right <= end,
+      );
+    });
+    expect(fits).toBe(true);
+  }
+  const wait = cards.nth(1).getByRole('button');
+  await wait.press('Enter');
+  await expect(cards.nth(1).getByText('Running when observed.')).toBeVisible();
+});
+
+test('Activity shows timed agents and jobs alongside script controls without usage help', async ({
+  page,
+}) => {
   await mockAPI(page);
   const now = Date.now();
   const anchor = now - 420_000;
@@ -2275,11 +2336,30 @@ test('Activity shows timed agents and jobs without scripts or usage help', async
     active: { total_ms: 185_000, turns: 0, turn_base_ms: 0 },
     ...overrides,
   });
-  let scriptRequests = 0;
-  await page.route('**/v1/sessions/s1/code-cells', (route) => {
-    scriptRequests++;
-    return route.fulfill({ json: { cells: [], pending_approvals: [] } });
-  });
+  const cells = [
+    {
+      cell_id: 's3k9x',
+      label: 'Check transfer',
+      status: 'running',
+      live: true,
+      started_at: now,
+      elapsed_ms: 2500,
+      has_more_output: false,
+      unsettled_calls: 0,
+    },
+    {
+      cell_id: 's0002',
+      status: 'completed',
+      live: false,
+      started_at: now,
+      elapsed_ms: 1000,
+      has_more_output: true,
+      unsettled_calls: 0,
+    },
+  ];
+  await page.route('**/v1/sessions/s1/code-cells', (route) =>
+    route.fulfill({ json: { cells, pending_approvals: [] } }),
+  );
   await page.route('**/v1/sessions/s1/activity', (route) =>
     route.fulfill({
       json: {
@@ -2292,26 +2372,7 @@ test('Activity shows timed agents and jobs without scripts or usage help', async
           turn_started_at: anchor,
           live: { active_ms: 260_000, active_as_of: now, blocked: true },
         },
-        cells: [
-          {
-            cell_id: 'cm_running',
-            status: 'running',
-            live: true,
-            started_at: now,
-            elapsed_ms: 2500,
-            has_more_output: false,
-            unsettled_calls: 0,
-          },
-          {
-            cell_id: 'cm_done',
-            status: 'completed',
-            live: false,
-            started_at: now,
-            elapsed_ms: 1000,
-            has_more_output: true,
-            unsettled_calls: 0,
-          },
-        ],
+        cells,
         agents: [
           agent('child', 'Fix navigation', {
             state: 'active',
@@ -2436,12 +2497,14 @@ test('Activity shows timed agents and jobs without scripts or usage help', async
   await expect(
     dialog.getByText(/Times count work only|Agent work time excludes time waiting for you/),
   ).toHaveCount(0);
-  await expect(dialog.getByRole('region', { name: 'Scripts', exact: true })).toHaveCount(0);
-  await expect(dialog.getByText('cm_running')).toHaveCount(0);
-  await expect(dialog.getByText('cm_done')).toHaveCount(0);
+  const scripts = dialog.getByRole('region', { name: 'Scripts', exact: true });
+  await expect(scripts.getByRole('heading', { name: 'Check transfer' })).toBeVisible();
+  await expect(scripts.getByRole('heading', { name: 's0002' })).toBeVisible();
+  await expect(
+    scripts.getByRole('button', { name: 'Cancel script Check transfer (s3k9x)' }),
+  ).toBeEnabled();
   await expect(dialog.getByText('Usage & timing')).toHaveCount(0);
   await expect(dialog.getByText(/Tokens include/)).toHaveCount(0);
-  expect(scriptRequests).toBe(0);
   await dialog.getByRole('button', { name: 'Close Activity', exact: true }).press('Enter');
   await expect(dialog).toBeHidden();
   await expect(trigger).toHaveAttribute('aria-expanded', 'false');

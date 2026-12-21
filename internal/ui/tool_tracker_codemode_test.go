@@ -34,7 +34,7 @@ func TestToolTrackerCodeModeParity(t *testing.T) {
 						t.Fatalf("receipt lifecycle changed ToolStatus: %v", seg.ToolStatus)
 					}
 					live := RenderToolSegment(seg, -1, 80, expanded)
-					historical, _ := RenderCodeModeToolCall(call, result, 80, expanded, wantStatus)
+					historical, _ := RenderCodeModeToolCall(call, result, 80, expanded, wantStatus, CodeModeRenderOptions{})
 					if live != historical {
 						t.Fatalf("tracker/history diverged:\ntracker: %q\nhistory: %q", live, historical)
 					}

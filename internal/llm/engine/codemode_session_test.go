@@ -778,7 +778,7 @@ func TestCodeModeLaterWaitRoutesChildEvents(t *testing.T) {
 	e.RegisterTool(codeModeBlockingTool(started, release))
 	oldCtx, retire := context.WithCancel(asyncCodeContext("route", "spawn"))
 	oldEvents := make(chan core.Event, 100)
-	first, err := e.codeModeSessions.exec(oldCtx, `text('start'); await tools.hold({}); text('end');`, time.Second, 0, corestream.NewSender(oldCtx, oldEvents))
+	first, err := e.codeModeSessions.exec(oldCtx, `text('start'); await tools.hold({}); text('end');`, "", time.Second, 0, corestream.NewSender(oldCtx, oldEvents))
 	if err != nil {
 		t.Fatal(err)
 	}

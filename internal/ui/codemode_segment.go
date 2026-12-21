@@ -3,7 +3,6 @@ package ui
 import (
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -30,11 +29,11 @@ const (
 type CodeModeReceipt struct {
 	Structured                                  bool
 	OutcomeUnknown, AuditOmitted, OmittedOutput bool
-	CellID, Status, Error, ErrorCode            string
+	CellID, Label, Status, Error, ErrorCode     string
 	ElapsedMS                                   *int64
 	CallCount, FailedCalls, UnsettledCalls      int
 	UnknownEffects, InFlightCalls               int
-	OutputCount, ImageCount                     int
+	OutputCount                                 int
 	Output                                      string
 	HasMoreOutput, OutputLimited                bool
 	OutputTruncated, ErrorTruncated             bool
@@ -52,11 +51,20 @@ func isCodeModeTool(name string) bool {
 // exactly matching Content (optionally prefixed by the transport newline) is
 // excluded; identical JSON deliberately emitted earlier remains visible output.
 func ParseCodeModeReceipt(name, content string, parts []core.ToolContentPart) *CodeModeReceipt {
+	r := parseCodeModeReceipt(name, content)
+	if r != nil {
+		codeModeCollectOutput(r, codeModeObservedParts(content, parts))
+	}
+	return r
+}
+
+func parseCodeModeReceipt(name, content string) *CodeModeReceipt {
 	if !isCodeModeTool(name) || len(content) > codeModeEnvelopeBytes {
 		return nil
 	}
 	var envelope struct {
 		CellID          string `json:"cell_id"`
+		Label           string `json:"label"`
 		Status          string `json:"status"`
 		Error           string `json:"error"`
 		ErrorCode       string `json:"error_code"`
@@ -91,7 +99,8 @@ func ParseCodeModeReceipt(name, content string, parts []core.ToolContentPart) *C
 		OutputTruncated: envelope.OutputTruncated, ErrorTruncated: envelope.ErrorTruncated,
 		OmittedBytes: envelope.OmittedBytes, OmittedImages: envelope.OmittedImages,
 	}
-	r.CellID, r.Status = r.field(envelope.CellID), r.field(envelope.Status)
+	r.CellID, r.Label = envelope.CellID, codeModeLabel(envelope.Label)
+	r.Status = r.field(envelope.Status)
 	r.Error, r.ErrorCode = r.field(envelope.Error), r.field(envelope.ErrorCode)
 	r.UnsettledCalls = max(r.UnsettledCalls, envelope.UnsettledCallCount)
 	r.OutcomeUnknown, r.AuditOmitted, r.OmittedOutput = envelope.OutcomeUnknown, envelope.AuditOmitted, envelope.OmittedOutput
@@ -108,26 +117,40 @@ func ParseCodeModeReceipt(name, content string, parts []core.ToolContentPart) *C
 			r.UnknownEffects++
 		}
 	}
+	return r
+}
+
+func codeModeObservedParts(content string, parts []core.ToolContentPart) []core.ToolContentPart {
 	if len(parts) > 0 {
 		last := parts[len(parts)-1]
-		if last.Type == core.ToolContentPartText && (last.Text == content || last.Text == "\n"+content) {
-			parts = parts[:len(parts)-1]
+		if last.Type == core.ToolContentPartText && (last.Text == content || strings.TrimPrefix(last.Text, "\n") == content) {
+			return parts[:len(parts)-1]
 		}
 	}
-	codeModeCollectOutput(r, parts)
-	return r
+	return parts
+}
+
+// CodeModeRenderOptions supplies a script title already resolved from earlier transcript evidence.
+type CodeModeRenderOptions struct {
+	Label   string
+	args    *codeModeArguments
+	receipt *CodeModeReceipt
 }
 
 // RenderCodeModeToolCall renders a single chronological script invocation and its
 // observation. A nil result still supports source-only expansion. The bool is
 // false for non-family tools so callers can retain their normal rendering path.
-func RenderCodeModeToolCall(tc *core.ToolCall, result *core.ToolResult, width int, expanded bool, status ToolStatus) (string, bool) {
+func RenderCodeModeToolCall(tc *core.ToolCall, result *core.ToolResult, width int, expanded bool, status ToolStatus, opts CodeModeRenderOptions) (string, bool) {
 	if tc == nil || !isCodeModeTool(tc.Name) {
 		return "", false
 	}
-	seg := &Segment{ToolName: tc.Name, ToolArgs: tc.Arguments, ToolInfo: tc.ToolInfo, ToolStatus: status}
+	seg := &Segment{ToolName: tc.Name, ToolArgs: tc.Arguments, ToolInfo: tc.ToolInfo, ToolStatus: status, LifecycleTargetInfo: opts.Label, scriptArgs: opts.args}
 	if result != nil {
-		seg.CodeMode = codeModeResultReceipt(tc.Name, result.Content, result.ContentParts)
+		receipt := opts.receipt
+		if opts.args == nil { // No pre-parsed history presentation (standalone caller).
+			receipt = parseCodeModeReceipt(tc.Name, result.Content)
+		}
+		seg.CodeMode = codeModeReceiptWithOutput(receipt, result.Content, result.ContentParts)
 		if result.IsError {
 			seg.ToolStatus = ToolError
 		}
@@ -136,10 +159,16 @@ func RenderCodeModeToolCall(tc *core.ToolCall, result *core.ToolResult, width in
 }
 
 func codeModeResultReceipt(name, content string, parts []core.ToolContentPart) *CodeModeReceipt {
-	if receipt := ParseCodeModeReceipt(name, content, parts); receipt != nil {
-		return receipt
-	}
+	return codeModeReceiptWithOutput(parseCodeModeReceipt(name, content), content, parts)
+}
+
+func codeModeReceiptWithOutput(receipt *CodeModeReceipt, content string, parts []core.ToolContentPart) *CodeModeReceipt {
 	r := &CodeModeReceipt{}
+	if receipt != nil {
+		*r = *receipt
+		codeModeCollectOutput(r, codeModeObservedParts(content, parts))
+		return r
+	}
 	if len(parts) == 0 && content != "" {
 		parts = []core.ToolContentPart{{Type: core.ToolContentPartText, Text: content}}
 	}
@@ -161,7 +190,6 @@ func codeModeCollectOutput(r *CodeModeReceipt, parts []core.ToolContentPart) {
 		case core.ToolContentPartText:
 			text = part.Text
 		case core.ToolContentPartImageData:
-			r.ImageCount++
 			text = "[inline image — Ctrl+O to inspect]"
 		default:
 			text = "[unsupported output — Ctrl+O to inspect]"
@@ -225,36 +253,18 @@ func codeModeSafe(s string) string {
 	return out.String()
 }
 
-func codeModeArgs(seg *Segment) (source, target string, omitted bool) {
-	if len(seg.ToolArgs) > codeModeEnvelopeBytes {
-		return "", "", true
+func (s *Segment) codeModeArguments() codeModeArguments {
+	if s.scriptArgs != nil {
+		return *s.scriptArgs
 	}
-	var args struct {
-		Code   string `json:"code"`
-		CellID string `json:"cell_id"`
-	}
-	if json.Unmarshal(seg.ToolArgs, &args) != nil {
-		return "", "", len(seg.ToolArgs) > 0
-	}
-	if seg.ToolName == tools.CodeExecToolName {
-		source, omitted = codeModeBound(args.Code, codeModeInlineBytes)
-	}
-	return source, codeModeSafe(args.CellID), omitted
+	return parseCodeModeArgs(s.ToolName, s.ToolArgs)
 }
 
-func codeModeObservation(r *CodeModeReceipt) string {
-	status := r.Status
-	switch status {
-	case "yielded", "running", "cancelling":
-		status = "running (observed)"
-		if r.Status == "cancelling" {
-			status = "cancelling (observed)"
-		}
+func (s *Segment) scriptLabel(args codeModeArguments) string {
+	if s.CodeMode != nil && s.CodeMode.Label != "" {
+		return s.CodeMode.Label
 	}
-	if r.ElapsedMS != nil && *r.ElapsedMS >= 0 {
-		status += " · observed at " + strconv.FormatFloat(float64(*r.ElapsedMS)/1000, 'f', -1, 64) + "s"
-	}
-	return status
+	return args.label
 }
 
 func codeModeLiveObservation(status string) bool {
@@ -272,9 +282,6 @@ func codeModeSummary(r *CodeModeReceipt) string {
 	}
 	if r.CallCount > 0 {
 		items = append(items, codeModeCount(r.CallCount, "call"))
-	}
-	if r.InFlightCalls > 0 {
-		items = append(items, codeModeCount(r.InFlightCalls, "call")+" in flight")
 	}
 	if r.HasMoreOutput {
 		items = append(items, "more output available")
@@ -313,6 +320,9 @@ func codeModeSummary(r *CodeModeReceipt) string {
 }
 
 func codeModeIndicator(seg *Segment) string {
+	if seg.ToolStatus == ToolPending {
+		return WorkingCircle()
+	}
 	if r := seg.CodeMode; r != nil && r.Structured && r.Status == "cancelled" && !codeModeUncertain(r) {
 		return codeModeStoppedIndicator
 	}
@@ -323,12 +333,13 @@ func codeModeIndicator(seg *Segment) string {
 		if codeModeUncertain(r) || r.Error != "" || r.ErrorCode != "" || r.FailedCalls > 0 {
 			return ErrorCircle()
 		}
+		if codeModeLiveObservation(r.Status) {
+			return codeModeObservedIndicator
+		}
 		switch r.Status {
-		case "running", "yielded", "cancelling":
-			return WorkingCircle()
 		case "completed":
 			return SuccessCircle()
-		case "failed", "unknown", "expired", "busy", "outcome_unknown":
+		case "failed", "unknown", "expired", "busy":
 			return ErrorCircle()
 		default:
 			return PendingCircle()
@@ -340,54 +351,19 @@ func codeModeIndicator(seg *Segment) string {
 	return PendingCircle()
 }
 
-// ToolInfo deliberately stays out of script rows: native previews describe the
-// API rather than this invocation. Source/target and the receipt are authoritative.
-func codeModeHeader(seg *Segment, source, target string) string {
-	header := seg.ToolName
-	if r := seg.CodeMode; r != nil && r.Structured {
-		header += " · " + codeModeObservation(r)
-		if r.InFlightCalls > 0 {
-			header += " · " + codeModeCount(r.InFlightCalls, "call") + " in flight"
-		}
-		if target != "" {
-			header += " · " + target
-		}
-		if r.OutputCount > 0 {
-			header += " · " + codeModeCount(r.OutputCount, "output part")
-		}
-		if r.CallCount > 0 {
-			header += " · " + codeModeCount(r.CallCount, "call")
-		}
-		if r.HasMoreOutput {
-			header += " · more output"
-		}
-		return header
-	}
-	if target != "" {
-		header += " " + target
-	}
-	if seg.ToolName == tools.CodeExecToolName && strings.TrimSpace(source) != "" {
-		preview, _ := codeModeBound(strings.TrimSpace(source), 120)
-		header += " · " + strings.Join(strings.Fields(preview), " ")
-	}
-	switch seg.ToolStatus {
-	case ToolPending:
-		header += " · pending"
-	case ToolError:
-		header += " · tool failed; no lifecycle receipt"
-	default:
-		header += " · no lifecycle receipt"
-	}
-	return header
-}
-
 func codeModeWarning(seg *Segment) string {
 	r := seg.CodeMode
 	if codeModeUncertain(r) {
 		return "WARNING: uncertain external effects (outcome_unknown); reconcile before retry"
 	}
-	if r == nil {
-		return ""
+	if r == nil || !r.Structured {
+		if seg.ToolStatus != ToolError {
+			return ""
+		}
+		if r != nil && r.Output != "" {
+			return "Tool error: " + r.Output
+		}
+		return "Tool failed"
 	}
 	if r.ErrorCode != "" {
 		return codeModeError(r)
@@ -398,14 +374,8 @@ func codeModeWarning(seg *Segment) string {
 	if r.FailedCalls > 0 {
 		return "Warning: " + codeModeCount(r.FailedCalls, "failed call")
 	}
-	if !r.Structured && seg.ToolStatus == ToolError && r.Output != "" {
-		return "Tool error: " + r.Output
-	}
 	if r.OutputTruncated || r.OmittedBytes > 0 || r.OmittedImages > 0 || r.OmittedOutput {
 		return "Warning: output omitted/truncated by engine"
-	}
-	if r.OutputLimited || r.HasMoreOutput {
-		return "More output available in another observation"
 	}
 	return ""
 }
@@ -415,30 +385,22 @@ func renderCodeModeSegment(seg *Segment, width int, expanded bool) string {
 }
 
 func renderCodeModeSegmentWithWave(seg *Segment, width int, expanded bool, wavePos int) string {
-	source, target, omitted := codeModeArgs(seg)
+	args := seg.codeModeArguments()
 	r := seg.CodeMode
-	if r != nil && r.CellID != "" {
-		target = r.CellID
-	}
-	header := codeModeHeader(seg, source, target)
-	// Hints are inside the width boundary, never appended after clipping.
-	if !expanded {
-		if seg.ToolExpandHint && runewidth.StringWidth(codeModeSafe(header)+" (CTRL+e to expand)") <= codeModeContentWidth(width)-2 {
-			header += " (CTRL+e to expand)"
-
-		}
-	}
-	lines := []string{codeModeMainRow(seg, header, width, expanded, wavePos)}
+	target, omitted := args.target(r), args.omitted
+	lines := []string{codeModeMainRow(seg, args, target, width, expanded, wavePos)}
 	if expanded {
 		if target != "" {
 			block, _ := codeModeBlock("Cell: "+target, width, false)
 			lines = append(lines, block...)
 		}
 		if r != nil && r.Structured {
-			block, cut := codeModeBlock(codeModeJoin(codeModeObservation(r), codeModeSummary(r)), width, false)
-			lines, omitted = append(lines, block...), omitted || cut
+			if summary := codeModeSummary(r); summary != "" {
+				block, cut := codeModeBlock(summary, width, false)
+				lines, omitted = append(lines, block...), omitted || cut
+			}
 		}
-		block, cut := codeModeExpandedBody(seg.ToolName, source, r, width)
+		block, cut := codeModeExpandedBody(seg.ToolName, args.source, r, width)
 		lines, omitted = append(lines, block...), omitted || cut
 	} else if warning := codeModeWarning(seg); warning != "" {
 		lines = append(lines, codeModeWarningRow(warning, width))
@@ -488,7 +450,7 @@ func codeModeEmptyOutput(r *CodeModeReceipt) string {
 	case r.OutputTruncated || r.OmittedOutput || r.OmittedBytes > 0 || r.OmittedImages > 0:
 		return "No retained output in this observation; output was omitted/truncated by the engine."
 	case r.OutputLimited || r.HasMoreOutput:
-		return "No output returned in this observation; more output was available when observed."
+		return "No output returned in this observation; more output was available when checked."
 	case r.InlineOmitted || r.OutputCount > 0:
 		return "No inline output retained — Ctrl+O to inspect the recorded receipt."
 	default:
@@ -497,34 +459,7 @@ func codeModeEmptyOutput(r *CodeModeReceipt) string {
 }
 
 func codeModeWarningRow(warning string, width int) string {
-	return codeModePrefix(planGutterStyle.Render("│")+" ", codeModeEllipsis(warning, codeModeContentWidth(width)), width)
-}
-
-func codeModeMainRow(seg *Segment, header string, width int, expanded bool, wavePos int) string {
-	prefix := codeModeIndicator(seg)
-	if width == 1 || width == 2 {
-		return prefix
-	}
-	if width == codeModeDisclosureWidth-1 {
-		return prefix + " " + codeModeEllipsis(header, 1)
-	}
-	disclosure := "▸"
-	if expanded {
-		disclosure = "▾"
-	}
-	prefix += " " + disclosure + " "
-	if width == codeModeDisclosureWidth {
-		return prefix
-	}
-	contentWidth := codeModeInlineBytes
-	if width > 0 {
-		contentWidth = width - codeModeDisclosureWidth
-	}
-	content := codeModeEllipsis(header, contentWidth)
-	if seg.ToolStatus == ToolPending {
-		content = RenderWaveText(content, wavePos)
-	}
-	return prefix + content
+	return codeModePrefix(planGutterStyle.Render("│")+" ", truncateScriptPart(codeModePlain(warning), codeModeContentWidth(width)), width)
 }
 
 func codeModeExpandedBody(name, source string, r *CodeModeReceipt, width int) ([]string, bool) {
@@ -546,25 +481,6 @@ func codeModeExpandedBody(name, source string, r *CodeModeReceipt, width int) ([
 	}
 	block, cut := codeModeBlock(output, width, false)
 	return append(lines, block...), omitted || cut
-}
-
-func codeModeEllipsis(text string, width int) string {
-	text = strings.Join(strings.Fields(codeModeSafe(text)), " ")
-	if runewidth.StringWidth(text) <= width {
-		return text
-	}
-	var b strings.Builder
-	col := 0
-	for _, r := range text {
-		cells := runewidth.RuneWidth(r)
-		if col+cells > width-1 {
-			break
-		}
-		b.WriteRune(r)
-		col += cells
-	}
-	b.WriteRune('…')
-	return b.String()
 }
 
 func codeModeContentWidth(width int) int {

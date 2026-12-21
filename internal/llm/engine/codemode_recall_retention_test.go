@@ -87,6 +87,7 @@ func TestCodeModeRecallRetentionExpiresLiveAndTerminalCells(t *testing.T) {
 		run := &recallRun{sessionID: "shared"}
 		live, ctx := recallRetentionCell(e, run, "live", true)
 		terminal, _ := recallRetentionCell(e, run, "terminal", true)
+		live.label, terminal.label = "Recall live", "Recall complete"
 		ordinary, ordinaryCtx := recallRetentionCell(e, run, "ordinary", false)
 		other, otherCtx := recallRetentionCell(e, &recallRun{sessionID: run.sessionID}, "other", true)
 		for _, a := range []*codeModeAsyncCell{live, terminal, ordinary, other} {
@@ -123,12 +124,17 @@ func TestCodeModeRecallRetentionExpiresLiveAndTerminalCells(t *testing.T) {
 		if len(calls) != 1 || calls[0].ID != "active" || calls[0].Outcome != "outcome_unknown" || len(calls[0].Arguments) != 0 || calls[0].Error != "" || len(calls[0].GuardianReviews) != 0 {
 			t.Fatalf("expired receipt did not whitelist only the in-flight effect: %+v", calls)
 		}
+		for _, summary := range e.CodeModeCells(run.sessionID) {
+			if want := summary.CellID == live.id; summary.RecallExpired != want || (want && summary.Status != "cancelling") {
+				t.Fatalf("recall expiry was not distinguished from ordinary liveness: %+v", summary)
+			}
+		}
 		live.finish(codemode.Result{Status: "failed", Error: "private late VM error"})
 		synctest.Wait()
 		foundQuarantined := false
 		for _, summary := range e.CodeModeCells(run.sessionID) {
 			if summary.CellID == live.id {
-				foundQuarantined = summary.Live && summary.Status == "quarantined" && !summary.HasMoreOutput && summary.UnsettledCalls == 1
+				foundQuarantined = summary.Label == live.label && summary.Live && summary.Status == "quarantined" && !summary.HasMoreOutput && summary.UnsettledCalls == 1
 			}
 		}
 		if !foundQuarantined || e.codeModeSessions.lookup(live.id, run.sessionID) != live {
@@ -146,7 +152,7 @@ func TestCodeModeRecallRetentionExpiresLiveAndTerminalCells(t *testing.T) {
 			}
 			result, err := e.WaitCodeMode(ctx, a.id, time.Second, 1)
 			requireExpiredRecall(t, result, err)
-			if len(result.UnsettledCalls) != 0 || strings.Contains(result.Error, "secret") {
+			if result.Label != a.label || len(result.UnsettledCalls) != 0 || strings.Contains(result.Error, "secret") {
 				t.Fatalf("settled receipt retained old audit or errors: %+v", result)
 			}
 		}

@@ -7,11 +7,17 @@ import { ThoughtRow } from './ThoughtRow';
 import { relativeTime } from '../domain/time';
 import { createTranscriptIndexes } from '../domain/transcript-indexes';
 import { createMessageMediaResolvers } from '../domain/media-resolvers';
-import { signal, type ReadonlySignal } from '@preact/signals';
+import { computed, signal, type ReadonlySignal } from '@preact/signals';
 import { memo } from './memo';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { Attachment, Message, ToolCall } from '../domain/types';
-import { toolResultPresentation, windowTranscript } from '../domain/transcript';
+import {
+  parseAskUserQuestions,
+  toolResultPresentation,
+  windowTranscript,
+} from '../domain/transcript';
+import { createScriptIndex, isScriptTool, scriptTitle, type ScriptRow } from '../domain/code-mode';
+import { displayLabel } from '../domain/display-label';
 import { useStore } from '../app/context';
 import { Markdown } from './Markdown';
 import { AudioMedia } from './AudioMedia';
@@ -35,7 +41,7 @@ import { rebaseHubAssetURL } from '../app/config';
 import type { MarkdownMediaResolver } from '../domain/markdown';
 import { responseActivity } from '../domain/activity';
 import { subagentTargets, subagentTitles, type SubagentTarget } from '../domain/subagent-targets';
-import { SubagentIdentity, SubagentLink, SubagentTargetLinks } from './SubagentLinks';
+import { SubagentLink, SubagentTargetLinks } from './SubagentLinks';
 import type { AppStore } from '../stores/app-store';
 import {
   TRANSCRIPT_SCROLL_TO_DURABLE_EVENT,
@@ -57,115 +63,12 @@ export const NewChatControls = lazyComponent(() =>
     )),
 );
 
-const CodeModeScript = lazyComponent(() =>
-  import('./CodeModeScript').then((module) => module.CodeModeScript),
+// Keep inspection-only UI off the eager transcript path.
+export const ToolDetails = lazyComponent(() =>
+  import('./ToolDetails')
+    .then((module) => module.ToolDetails)
+    .catch(() => () => <p role="alert">Tool details could not be loaded. Reload to try again.</p>),
 );
-
-// Argument layout and formatting are only needed inside expanded tool cards.
-export const ToolArguments = lazyComponent(() =>
-  import('./ToolArguments')
-    .then((module) => module.ToolArguments)
-    .catch(
-      () =>
-        ({ raw }: { raw: string }) =>
-          raw ? <pre>{raw}</pre> : null,
-    ),
-);
-
-interface AskUserQuestion {
-  header: string;
-  question: string;
-  multiSelect: boolean;
-  options: { label: string; description: string }[];
-}
-
-function parseAskUserQuestions(raw: string): AskUserQuestion[] | null {
-  try {
-    const value = JSON.parse(raw) as Record<string, unknown>;
-    if (!value || !Array.isArray(value.questions) || !value.questions.length) return null;
-    const questions = value.questions.map((entry) => {
-      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
-      const question = entry as Record<string, unknown>;
-      const prompt = typeof question.question === 'string' ? question.question.trim() : '';
-      if (!prompt) return null;
-      const options = Array.isArray(question.options)
-        ? question.options
-            .map((option) => {
-              if (!option || typeof option !== 'object' || Array.isArray(option)) return null;
-              const item = option as Record<string, unknown>;
-              const label = typeof item.label === 'string' ? item.label.trim() : '';
-              if (!label) return null;
-              return {
-                label,
-                description: typeof item.description === 'string' ? item.description.trim() : '',
-              };
-            })
-            .filter((option): option is { label: string; description: string } => Boolean(option))
-        : [];
-      return {
-        header: typeof question.header === 'string' ? question.header.trim() : '',
-        question: prompt,
-        multiSelect: question.multi_select === true,
-        options,
-      };
-    });
-    return questions.every(Boolean) ? (questions as AskUserQuestion[]) : null;
-  } catch {
-    return null;
-  }
-}
-
-function AskUserArguments({ tool }: { tool: ToolCall }) {
-  const questions = parseAskUserQuestions(tool.arguments || '');
-  if (!questions) {
-    if (tool.status === 'running' && !tool.argumentsFinalized)
-      return <div class="ask-user-loading">Receiving questions…</div>;
-    return <ToolArguments raw={tool.arguments || ''} />;
-  }
-  return (
-    <>
-      <div class="tool-details-label">Questions</div>
-      <div class="ask-user-questions">
-        {questions.map((question, index) => (
-          <section
-            class="ask-user-question"
-            aria-label={question.header || `Question ${index + 1}`}
-            key={index}
-          >
-            <div class="ask-user-question-heading">
-              <strong>{question.header || `Question ${index + 1}`}</strong>
-              {question.multiSelect && <span>Choose multiple</span>}
-            </div>
-            <p>{question.question}</p>
-            {question.options.length > 0 && (
-              <ul class="ask-user-options" role="list">
-                {question.options.map((option, optionIndex) => (
-                  <li key={`${option.label}-${optionIndex}`}>
-                    <strong>{option.label}</strong>
-                    {option.description && <span>{option.description}</span>}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        ))}
-      </div>
-    </>
-  );
-}
-
-function AskUserAnswer({ answer }: { answer: string }) {
-  if (!answer) return null;
-  return (
-    <div class="ask-user-result">
-      <div class="tool-details-label">Answer</div>
-      <div class="ask-user-result-value">
-        <Icon class="glyph-icon" name="check" />
-        <span>{answer}</span>
-      </div>
-    </div>
-  );
-}
 
 function toolSummary(tool: ToolCall): string {
   if (tool.name === 'ask_user') {
@@ -227,14 +130,6 @@ function toolIcon(name: string): IconName {
     )[key] || 'wrench'
   );
 }
-function guardianReviewReason(message: string, outcome: string): string {
-  const text = message.trim().replace(/^guardian:\s*/i, '');
-  if (!text) return '';
-  return outcome === 'denied' || outcome === 'error'
-    ? text.replace(/^(?:denied|error)\b[:;,.\s-]*/i, '').trim()
-    : text;
-}
-
 function formatUsage(message: Message): string {
   const usage = message.usage || {};
   const details =
@@ -613,17 +508,39 @@ const Tool = memo(function Tool({
   tickElapsed = true,
   resolveMedia,
   spawnTitle,
+  scriptLabel = '',
+  pendingCellId,
+  nestedTools,
 }: {
   tool: ToolCall;
   spawnTitle?: string;
+  scriptLabel?: string;
+  pendingCellId?: string;
+  nestedTools?: ToolCall[];
   expanded?: boolean;
   onToggle?: () => void;
   tickElapsed?: boolean;
   resolveMedia?: MarkdownMediaResolver;
 }) {
   const store = useStore();
-  const { codeMode, failed, displayTool, outputInDetails, textResult, hasDetailsResult } =
+  const { codeMode, receipt, failed, displayTool, outputInDetails, textResult, hasDetailsResult } =
     toolResultPresentation(tool);
+  // Subscribe to the resolved string only: a new roster snapshot with the same label is a no-op.
+  const rosterLabel = useMemo(
+    () =>
+      pendingCellId &&
+      computed(() => {
+        const snapshot = store.childSessionStore.activity.value;
+        return snapshot?.session_id === store.activeSession.value?.id
+          ? displayLabel(snapshot?.cells?.find((cell) => cell.cell_id === pendingCellId)?.label)
+          : '';
+      }),
+    [pendingCellId, store],
+  );
+  const script = isScriptTool(tool.name)
+    ? scriptTitle(tool, (rosterLabel && rosterLabel.value) || scriptLabel, receipt?.envelope)
+    : null;
+  const scriptName = script && <span class="script-tool-name">{tool.name}</span>;
   const stopped = tool.status === 'cancelled';
   const [localExpanded, setLocalExpanded] = useState(store.thinking.detailsExpanded.value);
   const detailsEpoch = store.thinking.detailsEpoch.value;
@@ -643,7 +560,7 @@ const Tool = memo(function Tool({
     (tool.status === 'running'
       ? Boolean(tool.startedAt)
       : finalDurationMs !== undefined && (!shell || finalDurationMs >= SHELL_TIMER_MINIMUM_MS));
-  const status =
+  const transportStatus =
     tool.status === 'running' ? (
       timedTool ? (
         <ElapsedDuration
@@ -685,10 +602,24 @@ const Tool = memo(function Tool({
         <span class="visually-hidden">Complete</span>
       </>
     );
-  if (tool.name === 'update_plan' && tool.status === 'done' && tool.resultStatus !== 'error')
-    return null;
+  const statusLabel =
+    script?.status ||
+    (failed ? 'Failed' : stopped ? 'Stopped' : tool.status === 'done' ? 'Complete' : 'Running');
+  const scriptStopped = script?.cancelled && !script.unsettled;
+  const statusTone =
+    script?.live || scriptStopped
+      ? ''
+      : failed
+        ? 'error'
+        : (script?.status ? script.completed : tool.status === 'done')
+          ? 'done'
+          : '';
+  if (suppressedTool(tool)) return null;
   return (
-    <article class={`message tool tool-${tool.status}`} data-tool-id={tool.id}>
+    <article
+      class={`message tool tool-${tool.status}${script ? ' script-tool' : ''}`}
+      data-tool-id={tool.id}
+    >
       <div class="tool-card">
         <button
           class="tool-toggle"
@@ -696,92 +627,113 @@ const Tool = memo(function Tool({
           aria-expanded={expanded}
           onClick={onToggle || (() => setLocalExpanded((value) => !value))}
         >
-          <span class="tool-name">{tool.name}</span>
-          {summary && <span class="tool-summary">{summary.split('\n')[0]}</span>}
+          {script ? (
+            <>
+              <span class="tool-arrow" aria-hidden="true">
+                <Icon name="chevron-right" />
+              </span>
+              <span class="script-tool-title">
+                {tool.name === 'spawn_script' && script.label ? (
+                  <>
+                    <strong class="script-tool-label" title={script.label}>
+                      <bdi>{script.label}</bdi>
+                    </strong>
+                    {scriptName}
+                  </>
+                ) : (
+                  <>
+                    {scriptName}
+                    {script.label && (
+                      <span class="script-tool-label" title={script.label}>
+                        (
+                        <strong>
+                          <bdi>{script.label}</bdi>
+                        </strong>
+                        )
+                      </span>
+                    )}
+                  </>
+                )}
+              </span>
+              {script.id && (
+                <span class="tool-summary script-tool-id" title={script.id}>
+                  {script.id}
+                </span>
+              )}
+              {script.preview && (
+                <span class="tool-summary script-tool-source">{script.preview}</span>
+              )}
+            </>
+          ) : (
+            <>
+              <span class="tool-name">{tool.name}</span>
+              {summary && <span class="tool-summary">{summary.split('\n')[0]}</span>}
+            </>
+          )}
           <span
-            class={`tool-status ${failed ? 'error' : tool.status === 'done' ? 'done' : ''}`}
-            aria-label={
-              failed
-                ? 'Failed'
-                : stopped
-                  ? 'Stopped'
-                  : tool.status === 'done'
-                    ? 'Complete'
-                    : tool.status === 'running'
-                      ? 'Running'
-                      : undefined
-            }
+            class={`tool-status ${statusTone}${script ? ' script-tool-status' : ''}`}
+            aria-label={statusLabel}
           >
-            {status}
+            {script && !script.status && tool.status === 'running' && (
+              <span class="script-tool-pending-dot" aria-hidden="true" />
+            )}
+            {script?.status ? (
+              <>
+                {script.live ? (
+                  <span aria-hidden="true">◌ </span>
+                ) : scriptStopped ? (
+                  <span aria-hidden="true">■ </span>
+                ) : failed ? (
+                  <Icon class="glyph-icon" name="close" />
+                ) : script.completed ? (
+                  <Icon class="glyph-icon" name="check" />
+                ) : null}
+                {script.status}
+              </>
+            ) : (
+              transportStatus
+            )}
           </span>
+          {!!script?.inFlight && (
+            <span class="tool-status script-tool-in-flight">{script.inFlight} running</span>
+          )}
         </button>
         <SubagentProgressLine tool={tool} tickElapsed={tickElapsed} spawnTitle={spawnTitle} />
         {!outputInDetails && <OrderedToolOutput tool={tool} />}
         {expanded && (
-          <div class="tool-details open">
-            {codeMode ? (
-              <CodeModeScript raw={tool.arguments || ''} />
-            ) : tool.name === 'ask_user' ? (
-              <AskUserArguments tool={tool} />
-            ) : (
-              <ToolArguments raw={tool.arguments || ''} />
-            )}
-            {tool.name === 'show_media' &&
-              tool.media?.map(({ reference }) => {
-                const media = reference && resolveMedia?.(reference);
-                return media && media.type === 'image' ? (
-                  <ToolImages
-                    key={reference}
-                    tool={tool}
-                    images={[media.url]}
-                    label={media.caption || media.name}
-                  />
-                ) : null;
-              })}
-            <SubagentIdentity targets={subagentChildTargets(store, tool)} />
-            <AskUserAnswer answer={tool.askUserAnswer || ''} />
-            {tool.guardianReviews?.map((review, index) => {
-              const outcome = String(review.outcome || 'notice').toLowerCase();
-              const denied = outcome === 'denied' || outcome === 'error';
-              const label = outcome === 'approved' ? 'approved' : denied ? 'denied' : outcome;
-              const reason =
-                outcome === 'approved' ? '' : guardianReviewReason(review.message || '', outcome);
-              return (
-                <div
-                  class={`guardian-review guardian-${denied ? 'denied' : outcome}`}
-                  key={`${outcome}-${index}`}
-                >
-                  <strong>{label}</strong>
-                  {reason && <span>{reason}</span>}
-                </div>
-              );
-            })}
-            {hasDetailsResult && (
-              <>
-                <div class="tool-details-label">Result</div>
-                <OrderedToolOutput tool={displayTool} />
-              </>
-            )}
-            {textResult && (
-              <pre class="tool-result">
-                <code>{textResult}</code>
-              </pre>
-            )}
-            {tool.subagent?.output && (
-              <Markdown
-                value={String(tool.subagent.output)}
-                className="subagent-result markdown-body"
+          <div class="tool-details">
+            <ToolDetails
+              tool={tool}
+              codeMode={codeMode}
+              cellId={script?.id}
+              targets={subagentChildTargets(store, tool)}
+              resolveMedia={resolveMedia}
+              failureReason={failureReason}
+              textResult={textResult}
+              media={
+                tool.name === 'show_media' &&
+                tool.media?.map(({ reference }) => {
+                  const media = reference && resolveMedia?.(reference);
+                  return media && media.type === 'image' ? (
+                    <ToolImages
+                      key={reference}
+                      tool={tool}
+                      images={[media.url]}
+                      label={media.caption || media.name}
+                    />
+                  ) : null;
+                })
+              }
+              result={hasDetailsResult && <OrderedToolOutput tool={displayTool} />}
+            />
+            {nestedTools?.map((child) => (
+              <Tool
+                key={child.id}
+                tool={child}
                 resolveMedia={resolveMedia}
-                streaming={tool.status === 'running'}
-                onMedia={(source, type, name) => openMediaGallery(store, source, type, name)}
+                tickElapsed={tickElapsed}
               />
-            )}
-            {failureReason && (
-              <div class="tool-failure-reason" role="alert">
-                <strong>Failure</strong>
-                <pre>{failureReason}</pre>
-              </div>
-            )}
+            ))}
           </div>
         )}
       </div>
@@ -789,19 +741,60 @@ const Tool = memo(function Tool({
   );
 });
 
+function suppressedTool(tool: ToolCall): boolean {
+  return tool.name === 'update_plan' && tool.status === 'done' && tool.resultStatus !== 'error';
+}
+
 function ToolGroup({
   tools,
   resolveMedia,
+  scripts,
 }: {
   tools: ToolCall[];
   resolveMedia: MarkdownMediaResolver;
+  scripts?: ScriptRow;
+}) {
+  const cards = [];
+  let ordinary: ToolCall[] = [];
+  const flush = () => {
+    const visible = ordinary.filter((tool) => !tool.parentToolCallId && !suppressedTool(tool));
+    if (visible.length)
+      cards.push(
+        <OrdinaryToolGroup key={ordinary[0].id} visible={visible} resolveMedia={resolveMedia} />,
+      );
+    ordinary = [];
+  };
+  for (const tool of tools) {
+    if (!isScriptTool(tool.name)) {
+      ordinary.push(tool);
+      continue;
+    }
+    flush();
+    if (tool.parentToolCallId) continue;
+    const script = scripts?.get(tool);
+    cards.push(
+      <Tool
+        key={tool.id}
+        tool={tool}
+        scriptLabel={script?.label}
+        pendingCellId={script?.pendingCellId}
+        nestedTools={script?.children}
+        resolveMedia={resolveMedia}
+      />,
+    );
+  }
+  flush();
+  return <>{cards}</>;
+}
+
+function OrdinaryToolGroup({
+  visible,
+  resolveMedia,
+}: {
+  visible: ToolCall[];
+  resolveMedia: MarkdownMediaResolver;
 }) {
   const store = useStore();
-  const visible = tools.filter(
-    (tool) =>
-      !tool.parentToolCallId &&
-      !(tool.name === 'update_plan' && tool.status === 'done' && tool.resultStatus !== 'error'),
-  );
   const running = visible.some((tool) => tool.status === 'running');
   const [expanded, setExpanded] = useState(store.thinking.detailsExpanded.value);
   const detailsEpoch = store.thinking.detailsEpoch.value;
@@ -811,7 +804,6 @@ function ToolGroup({
     setVisited(true);
     setExpanded((value) => !value);
   }, []);
-  if (!visible.length) return null;
   if (visible.length === 1)
     return (
       <Tool tool={visible[0]} expanded={expanded} onToggle={toggle} resolveMedia={resolveMedia} />
@@ -1264,6 +1256,7 @@ const MessageRow = memo(function MessageRow({
   resolveMedia,
   clock,
   historical = false,
+  scripts,
 }: {
   message: Message;
   streaming: boolean;
@@ -1273,6 +1266,7 @@ const MessageRow = memo(function MessageRow({
   resolveMedia: MarkdownMediaResolver;
   clock: ReadonlySignal<number>;
   historical?: boolean;
+  scripts?: ScriptRow;
 }) {
   const store = useStore();
   const [expanded, setExpanded] = useState(false);
@@ -1292,7 +1286,7 @@ const MessageRow = memo(function MessageRow({
         data-durable-id={message.durableRowId}
         data-durable-ids={((message.durableSourceRowIds as Array<string | number>) || []).join(' ')}
       >
-        <ToolGroup tools={message.tools || []} resolveMedia={resolveMedia} />
+        <ToolGroup tools={message.tools || []} resolveMedia={resolveMedia} scripts={scripts} />
       </div>
     );
   if (message.role === 'compaction' || message.role === 'compaction-boundary')
@@ -1564,6 +1558,7 @@ export function Transcript() {
     store: AppStore;
     resolve: ReturnType<typeof createMessageMediaResolvers>;
     index: ReturnType<typeof createTranscriptIndexes>;
+    scriptIndex: ReturnType<typeof createScriptIndex>;
   } | null>(null);
   if (
     !resolverCache.current ||
@@ -1575,10 +1570,12 @@ export function Transcript() {
       store,
       resolve: createMessageMediaResolvers(),
       index: createTranscriptIndexes((url, type) => publishedMediaURL(store, url, type)),
+      scriptIndex: createScriptIndex(),
     };
   }
   const resolverForMessage = resolverCache.current.resolve;
-  const index = resolverCache.current.index;
+  const { index, scriptIndex } = resolverCache.current;
+  const scripts = useMemo(() => scriptIndex(messages), [scriptIndex, messages]);
   const {
     contexts: rowContexts,
     media: mediaByReference,
@@ -2025,6 +2022,7 @@ export function Transcript() {
                       resolveMedia={resolverForMessage(message.id, mediaByReference)}
                       clock={clock}
                       historical={Boolean(jumpWindow)}
+                      scripts={message.tools && scripts.get(message.tools)}
                     />
                     {placement?.after === message && divider}
                   </Fragment>

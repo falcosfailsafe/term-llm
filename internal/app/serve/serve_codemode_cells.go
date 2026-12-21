@@ -2,6 +2,7 @@ package serve
 
 import (
 	"net/http"
+	"slices"
 
 	"github.com/term-llm/term-llm/internal/app/serve/approvalprompt"
 	"github.com/term-llm/term-llm/internal/llm/core"
@@ -24,13 +25,16 @@ func (rt *serveRuntime) codeModeCellPrompts(ref core.CodeModeCellRef) tools.Code
 }
 func (rt *serveRuntime) awaitCellApproval(ref core.CodeModeCellRef, target string, write, shell, workspace bool, dir, scope string) (tools.ApprovalResult, error) {
 	pending := newServePendingApprovalScoped(target, write, shell, workspace, dir, scope)
-	pending.CellID = ref.CellID
+	pending.SessionID, pending.CellID = ref.SessionID, ref.CellID
 	rt.approvalMu.Lock()
 	if rt.pendingApprovals == nil {
 		rt.pendingApprovals = map[string]*servePendingApproval{}
 	}
 	rt.pendingApprovals[pending.ApprovalID] = pending
 	event := rt.approvalEventFunc
+	if rt.approvalCtx == nil || core.SessionIDFromContext(rt.approvalCtx) != ref.SessionID {
+		event = nil
+	}
 	rt.approvalMu.Unlock()
 	defer rt.removePendingApproval(pending.ApprovalID, pending)
 	if event != nil {
@@ -45,12 +49,14 @@ func (rt *serveRuntime) awaitCellApproval(ref core.CodeModeCellRef, target strin
 		return tools.ApprovalResult{Cancelled: true, Choice: tools.ApprovalChoiceCancelled}, ref.Ctx.Err()
 	}
 }
-func (rt *serveRuntime) rebindCellApprovals(event func(string, map[string]any) error) {
-	for _, p := range rt.pendingApprovalPrompts() {
-		if p.CellID != "" {
-			_ = event("response.approval.prompt", p.Payload())
-		}
+func (rt *serveRuntime) rebindCellApprovals(sessionID string, event func(string, map[string]any) error) {
+	for _, p := range rt.cellApprovalPrompts(sessionID) {
+		_ = event("response.approval.prompt", p.Payload())
 	}
+}
+
+func (rt *serveRuntime) cellApprovalPrompts(sessionID string) []serveApprovalPrompt {
+	return slices.DeleteFunc(rt.sessionApprovalPrompts(sessionID), func(p serveApprovalPrompt) bool { return p.CellID == "" })
 }
 func (s *serveServer) codeCellSummaries(id string) []core.CodeModeCellSummary {
 	if s.sessionMgr == nil {
@@ -61,7 +67,7 @@ func (s *serveServer) codeCellSummaries(id string) []core.CodeModeCellSummary {
 		return nil
 	}
 	cells := rt.engine.CodeModeCells(id)
-	prompts := rt.pendingApprovalPrompts()
+	prompts := rt.cellApprovalPrompts(id)
 	for i := range cells {
 		for _, p := range prompts {
 			if p.CellID == cells[i].CellID && cells[i].Live {
@@ -81,11 +87,7 @@ func (s *serveServer) handleCodeCells(w http.ResponseWriter, r *http.Request, id
 		var prompts []serveApprovalPrompt
 		if s.sessionMgr != nil {
 			if rt, ok := s.sessionMgr.Get(id); ok && rt != nil {
-				for _, p := range rt.pendingApprovalPrompts() {
-					if p.CellID != "" {
-						prompts = append(prompts, p)
-					}
-				}
+				prompts = rt.cellApprovalPrompts(id)
 			}
 		}
 		writeJSON(w, 200, map[string]any{"cells": s.codeCellSummaries(id), "pending_approvals": prompts})

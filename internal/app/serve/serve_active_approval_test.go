@@ -79,7 +79,7 @@ func TestHostedChildApprovalLandsOnParentRun(t *testing.T) {
 			clock.advance(time.Minute)
 			checkActiveRun(t, parent, 2*time.Second, true)
 			checkActiveRun(t, child, 0, true)
-			if err := f.env.runtime.submitApproval(approval, 0, true, false); err != nil {
+			if err := f.env.runtime.submitApproval("", approval, 0, true, false); err != nil {
 				t.Fatal(err)
 			}
 			parent.recordResolvedInteraction("approval", approval, "cancelled-by-user")
@@ -183,7 +183,7 @@ func TestHostedGrandchildApprovalPausesAndResumesLineage(t *testing.T) {
 	if err != nil || len(projection.Items) != 1 || projection.Items[0].SessionID != midID || !projection.Items[0].Attention {
 		t.Errorf("background child needs approval in projection: %+v, %v", projection, err)
 	}
-	if err := f.env.runtime.submitApproval(approval, 0, true, false); err != nil {
+	if err := f.env.runtime.submitApproval("", approval, 0, true, false); err != nil {
 		t.Fatal(err)
 	}
 	parent.recordResolvedInteraction("approval", approval, "cancelled-by-user")

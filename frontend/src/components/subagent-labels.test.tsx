@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/preact';
+import { act, render, screen, waitFor, within } from '@testing-library/preact';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { StoreContext } from '../app/context';
@@ -6,7 +6,7 @@ import { AppStore } from '../stores/app-store';
 import type { StatsChild } from '../api/endpoints';
 import type { ToolCall } from '../domain/types';
 import { convertServerMessages } from '../domain/transcript';
-import { displayLabel, subagentTargets, subagentTitles } from '../domain/subagent-targets';
+import { subagentTargets, subagentTitles } from '../domain/subagent-targets';
 import { Transcript } from './Transcript';
 
 const ID_A = '20261219-164233-1a2b3c4df8ac9841';
@@ -74,15 +74,6 @@ function mount(store: AppStore) {
 }
 
 describe('subagent assignments', () => {
-  it('normalizes labels as untrusted single-line text', () => {
-    expect(displayLabel('  Review\n\tcancellation\u001b[31m races ')).toBe(
-      'Review cancellation [31m races',
-    );
-    expect(displayLabel('ping @jarvis')).toBe('');
-    expect(displayLabel('x'.repeat(77))).toBe('');
-    expect(displayLabel(7)).toBe('');
-  });
-
   it('labels a watch by its targets, resolving in-flight handles for this parent only', async () => {
     const wait: ToolCall = {
       id: 'wait',
@@ -190,9 +181,11 @@ describe('subagent assignments', () => {
     await userEvent.click(
       container.querySelector('.tool-group-details .tool-toggle') as HTMLElement,
     );
-    const details = container.querySelector('.subagent-identity') as HTMLElement;
-    expect(details).toHaveTextContent('ak7m4');
-    expect(details).toHaveTextContent(ID_A);
+    await waitFor(() => {
+      const details = container.querySelector('.subagent-identity');
+      expect(details).toHaveTextContent('ak7m4');
+      expect(details).toHaveTextContent(ID_A);
+    });
     store.dispose();
   });
 

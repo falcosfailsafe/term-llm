@@ -6,8 +6,9 @@ import { App } from '../app/App';
 import { AppStore } from '../stores/app-store';
 import { APIError } from '../api/client';
 import type { SessionShareResponse } from '../api/endpoints';
-import type { Attachment, ToolCall } from '../domain/types';
-import { NewChatControls, ToolArguments, Transcript } from './Transcript';
+import type { Attachment, Message, ToolCall } from '../domain/types';
+import { activityCell, activitySnapshot } from '../test/activity-fixtures';
+import { NewChatControls, ToolDetails, Transcript } from './Transcript';
 import { bindTranscriptMedia } from './transcript-media';
 import { Composer, DraftAttachments } from './Composer';
 import { DelegationContext, returnToParent } from './DelegationContext';
@@ -134,7 +135,7 @@ beforeAll(async () => {
   await Promise.all([
     import('../domain/rich-highlight'),
     import('../domain/rich-katex'),
-    ToolArguments.preload(),
+    ToolDetails.preload(),
     DraftAttachments.preload(),
     preloadDeferredModals(),
     preloadCompanionPanels(),
@@ -12784,11 +12785,433 @@ it.each(['spawn_script', 'wait_script', 'cancel_script'])(
       );
     } else {
       expect(container.querySelector('code.language-javascript')).toBeNull();
-      expect(screen.queryByText('original-cell', { exact: false })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /original-cell/ })).toBeVisible();
     }
     store.dispose();
   },
 );
+
+describe('script transcript cards', () => {
+  const code = 'const x = 1;\ntext(x);';
+  const label = 'Check **transfer**';
+  const script = (
+    id: string,
+    name: string,
+    options: {
+      args?: Record<string, unknown>;
+      transport?: ToolCall['status'];
+      receipt?: Record<string, unknown>;
+      liveParts?: boolean;
+    } = {},
+  ): ToolCall => {
+    const { args, transport = 'done', receipt, liveParts } = options;
+    const raw = receipt && JSON.stringify({ tool_call_id: id, state_committed: false, ...receipt });
+    return {
+      id,
+      name,
+      status: transport,
+      arguments: JSON.stringify(args),
+      ...(liveParts && raw
+        ? {
+            contentParts: [
+              { type: 'text', text: 'streamed output' },
+              { type: 'text', text: raw },
+            ],
+          }
+        : { result: raw }),
+    };
+  };
+  const group = (id: string, ...tools: ToolCall[]): Message => ({
+    id,
+    role: 'tool-group',
+    content: '',
+    created: 1,
+    tools,
+  });
+  function show(messages: Message[], roster?: Parameters<typeof activityCell>[0][]) {
+    const store = createStore();
+    store.sessions.value[0].messages = messages;
+    if (roster)
+      store.childSessionStore.activity.value = activitySnapshot({
+        session_id: 's1',
+        cells: roster.map(activityCell),
+      });
+    const view = render(
+      <StoreContext.Provider value={store}>
+        <Transcript />
+      </StoreContext.Provider>,
+    );
+    const card = (id: string) =>
+      view.container.querySelector<HTMLElement>(`[data-tool-id="${id}"]`)!;
+    const toggle = (id: string) => within(card(id)).getByRole('button', { expanded: false });
+    return { store, ...view, card, toggle };
+  }
+
+  it.each([
+    {
+      name: 'spawn_script',
+      options: {
+        args: { code, label: 'Ignored argument' },
+        receipt: { label, cell_id: 's3k9x', status: 'completed', elapsed_ms: 140_606 },
+      },
+      title: label,
+      id: 's3k9x',
+      status: 'completed · 2m21s',
+    },
+    {
+      name: 'spawn_script',
+      options: {
+        args: { code },
+        receipt: { cell_id: 's3k9x', status: 'completed', elapsed_ms: 59_500 },
+      },
+      title: 'spawn_script',
+      id: 's3k9x',
+      preview: 'const x = 1; text(x);',
+      status: 'completed · 1m',
+    },
+    {
+      name: 'spawn_script',
+      options: { args: { code, label }, transport: 'running' as const },
+      title: label,
+    },
+    {
+      name: 'spawn_script',
+      options: {
+        args: { code, label },
+        transport: 'error' as const,
+        receipt: { cell_id: '', status: 'failed' },
+      },
+      title: label,
+    },
+    {
+      name: 'spawn_script',
+      options: { args: { code, label: 'Not @valid' }, transport: 'running' as const },
+      title: 'spawn_script',
+      preview: 'const x = 1; text(x);',
+    },
+    {
+      name: 'spawn_script',
+      options: { args: { code, label: 'Two\nlines' }, transport: 'error' as const },
+      title: 'spawn_script',
+      preview: 'const x = 1; text(x);',
+    },
+    {
+      name: 'wait_script',
+      options: { receipt: { label, cell_id: 's3k9x', status: 'completed' } },
+      title: `wait_script(${label})`,
+      id: 's3k9x',
+      status: 'completed',
+    },
+    {
+      name: 'wait_script',
+      options: { receipt: { cell_id: 's3k9x', status: 'unknown' } },
+      title: 'wait_script',
+      id: 's3k9x',
+      status: 'unknown',
+    },
+    {
+      name: 'cancel_script',
+      options: { receipt: { label, cell_id: 's3k9x', status: 'cancelled' } },
+      title: `cancel_script(${label})`,
+      id: 's3k9x',
+      status: 'cancelled',
+    },
+    {
+      name: 'cancel_script',
+      options: { receipt: { cell_id: 's3k9x', status: 'cancelled' } },
+      title: 'cancel_script',
+      id: 's3k9x',
+      status: 'cancelled',
+    },
+  ])('shows $title with $id and $status', ({ name, options, title, id, preview, status }) => {
+    const { store, toggle } = show([group('group', script('call', name, options))]);
+    const row = toggle('call');
+    expect(row.querySelector('.script-tool-title')?.textContent).toBe(
+      title === label && name === 'spawn_script' ? `${label}spawn_script` : title,
+    );
+    expect(row.querySelector('.script-tool-name')).toHaveTextContent(name);
+    const headLabel = row.querySelector('.script-tool-label');
+    if (title.includes(label)) expect(headLabel).toHaveTextContent(label);
+    else expect(headLabel).toBeNull();
+    expect(row.querySelector('.script-tool-id')?.textContent).toBe(id);
+    expect(row.querySelector('.script-tool-source')?.textContent).toBe(preview);
+    if (status) expect(row.querySelector('.tool-status')).toHaveAttribute('aria-label', status);
+    expect(row).not.toHaveTextContent('0s');
+    store.dispose();
+  });
+
+  it.each([
+    ['yielded', 48_298, true, 'running at 48s', 'Running when observed.'],
+    ['running', undefined, false, 'running when checked', 'Running when observed.'],
+    ['cancelling', 3_500, false, 'cancelling at 4s', 'Cancellation pending when observed.'],
+    [
+      'cancelling',
+      undefined,
+      true,
+      'cancelling when checked',
+      'Cancellation pending when observed.',
+    ],
+  ] as const)(
+    'shows %s as historical, not transport completion (elapsed %s)',
+    (status, elapsed_ms, liveParts, wording, notice) => {
+      const name = status === 'cancelling' ? 'cancel_script' : 'wait_script';
+      const { store, card, toggle } = show([
+        group(
+          'observation',
+          script('observed', name, {
+            liveParts,
+            receipt: { cell_id: 's3k9x', status, elapsed_ms, label },
+          }),
+        ),
+        group(
+          'later',
+          script('later-observation', 'wait_script', {
+            receipt: { cell_id: 's3k9x', status: 'completed', label: 'Later label' },
+          }),
+        ),
+      ]);
+      const button = toggle('observed');
+      expect(button).toHaveAccessibleName(new RegExp(wording));
+      expect(button).toHaveTextContent('◌');
+      expect(button).toHaveTextContent(label);
+      expect(button).not.toHaveAccessibleName(/complete/i);
+      expect(button.querySelector('.tool-status')).toHaveTextContent('◌');
+      expect(button.querySelector('.tool-status')).not.toHaveClass('done');
+      expect(button.querySelector('[data-icon="check"]')).toBeNull();
+      fireEvent.click(button);
+      expect(within(card('observed')).getByText(notice)).toBeVisible();
+      expect(card('observed')).not.toHaveTextContent(
+        /state_committed|is still running|cancellation is pending/,
+      );
+      if (liveParts) expect(within(card('observed')).getByText('streamed output')).toBeVisible();
+      store.dispose();
+    },
+  );
+
+  it('uses receipt and earlier evidence, never a later spawn or the roster for a finished call', () => {
+    const wait = (id: string, cell: string, pending = false, receiptLabel?: string) =>
+      script(id, 'wait_script', {
+        args: { cell_id: cell },
+        transport: pending ? 'running' : 'done',
+        receipt: pending ? undefined : { cell_id: cell, status: 'unknown', label: receiptLabel },
+      });
+    const spawn = (id: string, cell: string, receiptLabel?: string) =>
+      script(id, 'spawn_script', {
+        receipt: { cell_id: cell, status: 'yielded', label: receiptLabel },
+        liveParts: true,
+      });
+    const { store, toggle } = show(
+      [
+        group('first', wait('before', 's0001')),
+        group('spawns', spawn('labelled', 's0001', label), spawn('unlabelled', 's0002')),
+        group(
+          'waits',
+          wait('earlier', 's0001'),
+          wait('own', 's0001', false, 'Own label'),
+          wait('blocked', 's0002', true),
+          wait('roster', 's0003', true),
+          wait('historical', 's0003'),
+        ),
+      ],
+      [
+        { cell_id: 's0001', label: 'Live roster 1' },
+        { cell_id: 's0002', label: 'Live roster 2' },
+        { cell_id: 's0003', label: 'Live roster 3' },
+      ],
+    );
+    expect(toggle('before')).not.toHaveTextContent(label);
+    expect(toggle('before')).not.toHaveTextContent('Live roster 1');
+    expect(toggle('earlier')).toHaveTextContent(label);
+    expect(toggle('own')).toHaveTextContent('Own label');
+    expect(toggle('own')).not.toHaveTextContent(label);
+    expect(toggle('blocked')).toHaveTextContent('s0002');
+    expect(toggle('blocked')).not.toHaveTextContent('Live roster 2');
+    expect(toggle('roster')).toHaveTextContent('Live roster 3');
+    expect(toggle('historical')).not.toHaveTextContent('Live roster 3');
+    act(() => {
+      store.childSessionStore.activity.value = activitySnapshot({
+        session_id: 'other',
+        cells: [activityCell({ cell_id: 's0003', label: 'Different session' })],
+      });
+    });
+    expect(toggle('roster')).not.toHaveTextContent(/Live roster 3|Different session/);
+    store.dispose();
+  });
+
+  it('strips format controls from receipt titles and source previews', () => {
+    const { store, toggle } = show([
+      group(
+        'group',
+        script('wait', 'wait_script', {
+          receipt: {
+            cell_id: 's0001',
+            status: 'completed',
+            label: 'Check \u202Etrans\u2066fer\u2069',
+          },
+        }),
+        script('spawn', 'spawn_script', {
+          args: { code: 'text(\u2067\u202E42\u2068\u2069)' },
+          transport: 'running',
+        }),
+      ),
+    ]);
+    const title = toggle('wait').querySelector('.script-tool-title');
+    expect(title?.textContent).toBe('wait_script(Check transfer)');
+    expect(title?.querySelector('bdi')).toHaveTextContent('Check transfer');
+    expect(title?.querySelector('.script-tool-label')).toHaveAttribute('title', 'Check transfer');
+    expect(toggle('spawn').querySelector('.script-tool-source')?.textContent).toBe('text(42)');
+    store.dispose();
+  });
+
+  it('keeps the ordinary group expanded when its first call is suppressed', () => {
+    const plan: ToolCall = { id: 'plan', name: 'update_plan', status: 'running' };
+    const read: ToolCall = { id: 'read', name: 'read_file', status: 'done' };
+    const { store, card } = show([group('group', plan, read)]);
+    fireEvent.click(screen.getByRole('button', { name: /2 tool calls · update_plan/ }));
+    expect(card('read')).toBeVisible();
+    act(() => {
+      store.sessions.value = [
+        {
+          ...store.sessions.value[0],
+          messages: [group('group', { ...plan, status: 'done' }, read)],
+        },
+      ];
+    });
+    expect(card('plan')).toBeNull();
+    expect(within(card('read')).getByRole('button', { expanded: true })).toBeVisible();
+    store.dispose();
+  });
+
+  it('keeps five invocations in order, uncapped, with stable groups and nested calls', () => {
+    const read = (id: string): ToolCall => ({ id, name: 'read_file', status: 'done' });
+    const child: ToolCall = {
+      id: 'child-call',
+      name: 'unique_nested_read',
+      status: 'done',
+      parentToolCallId: 'spawn',
+    };
+    const plan: ToolCall = { id: 'internal-plan', name: 'update_plan', status: 'done' };
+    const spawn = script('spawn', 'spawn_script', {
+      args: { label, code },
+      receipt: { cell_id: 's3k9x', status: 'yielded' },
+    });
+    const wait = (id: string) =>
+      script(id, 'wait_script', { receipt: { cell_id: 's3k9x', status: 'running' } });
+    const delegations: ToolCall[] = Array.from({ length: 4 }, (_, index) => ({
+      id: `delegation-${index}`,
+      name: 'wait_for_jobs',
+      status: 'running',
+    }));
+    const first = group(
+      'first',
+      plan,
+      spawn,
+      read('read-1'),
+      child,
+      read('read-2'),
+      wait('wait-1'),
+      plan,
+      wait('wait-2'),
+    );
+    const text: Message = {
+      id: 'comment',
+      role: 'assistant',
+      content: 'Checking again',
+      created: 2,
+    };
+    const second = group(
+      'second',
+      ...delegations,
+      child,
+      wait('wait-3'),
+      read('tail-1'),
+      read('tail-2'),
+    );
+    const { store, container, toggle, card } = show([first, text, second]);
+    const tailToggle = screen.getAllByRole('button', { name: /2 tool calls · read_file/ }).at(-1)!;
+    fireEvent.click(tailToggle);
+    fireEvent.click(toggle('spawn'));
+    expect(within(card('spawn')).getByText(child.name)).toBeVisible();
+    expect(container.querySelectorAll('[data-tool-id="child-call"]')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: /1 more delegation/ })).toBeVisible();
+    const final = script('cancel', 'cancel_script', {
+      receipt: { cell_id: 's3k9x', status: 'cancelled' },
+    });
+    act(() => {
+      store.sessions.value = [
+        {
+          ...store.sessions.value[0],
+          messages: [first, text, { ...second, tools: [...second.tools!, read('tail-3'), final] }],
+        },
+      ];
+    });
+    expect(screen.getByRole('button', { name: /3 tool calls · read_file/ })).toBe(tailToggle);
+    expect(tailToggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('button', { name: /2 tool calls · read_file/ })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+    const topCards = [
+      ...container.querySelectorAll<HTMLElement>(
+        '.tool-group > article, [data-message-id="comment"]',
+      ),
+    ];
+    expect(
+      topCards.map(
+        (node) =>
+          node.dataset.toolId ||
+          node.dataset.messageId ||
+          node.querySelector('.tool-group-summary')?.textContent,
+      ),
+    ).toEqual([
+      'spawn',
+      '2 tool calls · read_file',
+      'wait-1',
+      'wait-2',
+      'comment',
+      '4 tool calls · wait_for_jobs',
+      'wait-3',
+      '3 tool calls · read_file',
+      'cancel',
+    ]);
+    for (const id of ['spawn', 'wait-1', 'wait-2', 'wait-3', 'cancel'])
+      expect(card(id)).toBeVisible();
+    expect(within(card('spawn')).getByText(child.name)).toBeVisible();
+    expect(container.querySelectorAll('[data-tool-id="child-call"]')).toHaveLength(1);
+    expect(container.querySelector('[data-tool-id="internal-plan"]')).toBeNull();
+    store.dispose();
+  });
+
+  it('does not take metadata from unmatched envelopes or legacy tools', () => {
+    const { store, toggle, card } = show([
+      group(
+        'group',
+        script('modern', 'spawn_script', {
+          receipt: {
+            cell_id: 's3k9x',
+            tool_call_id: 'wrong',
+            status: 'running',
+            label: 'Foreign receipt',
+          },
+        }),
+        script('legacy', 'code_mode', {
+          receipt: {
+            cell_id: 'legacy',
+            status: 'running',
+            label: 'Legacy label',
+            output: [{ kind: 'text', value: 'retained output' }],
+          },
+        }),
+      ),
+    ]);
+    expect(toggle('modern')).not.toHaveTextContent(/Foreign receipt|s3k9x|running when checked/);
+    expect(toggle('legacy')).not.toHaveTextContent(/Legacy label|running when checked/);
+    fireEvent.click(toggle('legacy'));
+    expect(within(card('legacy')).getByText('retained output')).toBeVisible();
+    expect(card('legacy')).not.toHaveTextContent(/Legacy label|state_committed/);
+    store.dispose();
+  });
+});
 
 it('collapses the view_image preview and metadata independently of its tool group', () => {
   const store = createStore();

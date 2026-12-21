@@ -1,41 +1,70 @@
-import type { ToolCall } from './types';
+import { displayLabel, singleLineDisplayLabel, singleLineDisplayText } from './display-label';
+import type { Message, ToolCall } from './types';
+
+export function isScriptTool(name: string): boolean {
+  return name === 'spawn_script' || name === 'wait_script' || name === 'cancel_script';
+}
 
 export function isCodeModeTool(name: string): boolean {
-  return [
-    'code_mode',
-    'exec',
-    'wait',
-    'cancel',
-    'spawn_script',
-    'wait_script',
-    'cancel_script',
-  ].includes(name);
+  return isScriptTool(name) || ['code_mode', 'exec', 'wait', 'cancel'].includes(name);
+}
+
+interface CodeModeEnvelope extends Record<string, unknown> {
+  cell_id: string;
+}
+
+function parseEnvelope(tool: ToolCall, raw?: string): CodeModeEnvelope | undefined {
+  if (!raw) return;
+  try {
+    const parsed = JSON.parse(raw) as CodeModeEnvelope | null;
+    if (
+      parsed &&
+      typeof parsed.cell_id === 'string' &&
+      (tool.name === 'code_mode' ? parsed.cell_id === tool.id : parsed.tool_call_id === tool.id) &&
+      typeof parsed.state_committed === 'boolean'
+    )
+      return parsed;
+  } catch {
+    // A plain result is not a receipt, even for a code-mode tool.
+  }
+}
+
+interface CodeModeReceipt {
+  envelope: CodeModeEnvelope;
+  trailing: boolean;
+}
+
+// Tools are immutable snapshots; cache invalid/incomplete input as well as valid JSON.
+const receipts = new WeakMap<ToolCall, CodeModeReceipt | null>();
+
+export function readCodeModeReceipt(tool: ToolCall): CodeModeReceipt | null {
+  if (!isCodeModeTool(tool.name)) return null;
+  const cached = receipts.get(tool);
+  if (cached !== undefined) return cached;
+  const receipt = parseReceipt(tool);
+  receipts.set(tool, receipt);
+  return receipt;
+}
+
+function parseReceipt(tool: ToolCall): CodeModeReceipt | null {
+  const last = tool.contentParts?.at(-1);
+  if (last?.type === 'text') {
+    const envelope = parseEnvelope(tool, last.text);
+    if (envelope) return { envelope, trailing: true };
+    // Preserve the legacy rule: a final text part takes precedence over result.
+    if (!isScriptTool(tool.name)) return null;
+  }
+  const envelope = parseEnvelope(tool, tool.result);
+  return envelope ? { envelope, trailing: false } : null;
 }
 
 /** Keep machine state/audit metadata out of the user-facing script result. */
-export function codeModeDisplayTool(tool: ToolCall): ToolCall {
-  if (!isCodeModeTool(tool.name)) return tool;
+export function codeModeDisplayTool(tool: ToolCall, receipt = readCodeModeReceipt(tool)): ToolCall {
+  if (!receipt) return tool;
+  const { envelope, trailing } = receipt;
   const parts = tool.contentParts;
-  const last = parts?.at(-1);
-  // Live tool-end events may carry ordered parts without a legacy result string.
-  const raw = last?.type === 'text' ? last.text : tool.result;
-  if (!raw) return tool;
-  let envelope: Record<string, unknown>;
-  try {
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    if (
-      !parsed ||
-      typeof parsed.cell_id !== 'string' ||
-      (tool.name === 'code_mode' ? parsed.cell_id !== tool.id : parsed.tool_call_id !== tool.id) ||
-      typeof parsed.state_committed !== 'boolean'
-    )
-      return tool;
-    envelope = parsed as Record<string, unknown>;
-  } catch {
-    return tool;
-  }
   const contentParts = parts?.length
-    ? last?.type === 'text'
+    ? trailing
       ? parts.slice(0, -1)
       : parts
     : Array.isArray(envelope.output)
@@ -60,9 +89,9 @@ export function codeModeDisplayTool(tool: ToolCall): ToolCall {
     const status = envelope.status;
     const notice =
       status === 'running' || status === 'yielded'
-        ? 'Script is still running.'
+        ? 'Running when observed.'
         : status === 'cancelling'
-          ? 'Script cancellation is pending.'
+          ? 'Cancellation pending when observed.'
           : status === 'cancelled'
             ? 'Script was cancelled.'
             : '';
@@ -74,5 +103,159 @@ export function codeModeDisplayTool(tool: ToolCall): ToolCall {
     ...tool,
     contentParts: [...contentParts, ...notices.map((text) => ({ type: 'text' as const, text }))],
     result: typeof envelope.error === 'string' ? envelope.error : undefined,
+  };
+}
+
+const parsedArguments = new WeakMap<ToolCall, Record<string, unknown> | null>();
+
+function scriptArguments(tool: ToolCall): Record<string, unknown> | null {
+  const cached = parsedArguments.get(tool);
+  if (cached !== undefined) return cached;
+  let args = null;
+  try {
+    args = JSON.parse(tool.arguments || '{}') as Record<string, unknown> | null;
+  } catch {
+    // Tool arguments can still be streaming.
+  }
+  parsedArguments.set(tool, args);
+  return args;
+}
+
+function scriptCellID(tool: ToolCall, envelope?: CodeModeEnvelope): string {
+  if (envelope?.cell_id) return envelope.cell_id;
+  if (tool.name === 'spawn_script') return '';
+  const id = scriptArguments(tool)?.cell_id;
+  return typeof id === 'string' ? id : '';
+}
+
+interface ScriptLabel {
+  label: string;
+  pendingCellId?: string;
+}
+
+/** Resolve against the latest earlier spawn, including spawns with no label. */
+function scriptLabels(tools: ToolCall[]) {
+  const spawns = new Map<string, string>();
+  const labels = new Map<ToolCall, ScriptLabel>();
+  for (const tool of tools) {
+    if (tool.parentToolCallId || !isScriptTool(tool.name)) continue;
+    const envelope = readCodeModeReceipt(tool)?.envelope;
+    const id = scriptCellID(tool, envelope);
+    let label = displayLabel(envelope?.label);
+    let pendingCellId: string | undefined;
+    if (tool.name === 'spawn_script') {
+      label ||= singleLineDisplayLabel(scriptArguments(tool)?.label);
+      if (id) spawns.set(id, label);
+    } else if (id && !label) {
+      const earlier = spawns.get(id);
+      if (earlier !== undefined) label = earlier;
+      else if (!envelope && tool.status === 'running') pendingCellId = id;
+    }
+    labels.set(tool, { label, pendingCellId });
+  }
+  return labels;
+}
+
+/** Child events can arrive after the group that holds their parent. */
+function scriptChildren(tools: ToolCall[]) {
+  const nested = new Map<string, Map<string, ToolCall>>();
+  for (const tool of tools) {
+    if (!tool.parentToolCallId) continue;
+    let children = nested.get(tool.parentToolCallId);
+    if (!children) nested.set(tool.parentToolCallId, (children = new Map()));
+    children.set(tool.id, tool);
+  }
+  return nested;
+}
+
+interface ScriptCard extends ScriptLabel {
+  children?: ToolCall[];
+}
+
+export type ScriptRow = ReadonlyMap<ToolCall, ScriptCard>;
+
+function sameScriptCard(previous: ScriptCard | undefined, next: ScriptCard): boolean {
+  if (!previous || previous.label !== next.label || previous.pendingCellId !== next.pendingCellId)
+    return false;
+  const { children } = next;
+  return (
+    previous.children?.length === children?.length &&
+    (!children || children.every((child, index) => previous.children?.[index] === child))
+  );
+}
+
+/** Build from transcript evidence alone; only pending cards subscribe to the roster. */
+export function createScriptIndex() {
+  let previous: ToolCall[][] = [];
+  let rows = new Map<ToolCall[], ScriptRow>();
+  return (messages: Message[]) => {
+    const groups = messages.flatMap(({ tools }) => (tools?.length ? [tools] : []));
+    if (groups.length === previous.length && groups.every((tools, i) => tools === previous[i]))
+      return rows;
+    const tools = groups.flat();
+    const labels = scriptLabels(tools);
+    const nested = scriptChildren(tools);
+    const next = new Map<ToolCall[], ScriptRow>();
+    for (const group of groups) {
+      const cards = new Map<ToolCall, ScriptCard>();
+      const old = rows.get(group);
+      for (const tool of group) {
+        const label = labels.get(tool);
+        if (!label) continue;
+        const children = nested.get(tool.id);
+        cards.set(tool, { ...label, children: children && [...children.values()] });
+      }
+      if (!cards.size) continue;
+      next.set(
+        group,
+        old?.size === cards.size &&
+          [...cards].every(([tool, card]) => sameScriptCard(old.get(tool), card))
+          ? old
+          : cards,
+      );
+    }
+    previous = groups;
+    return (rows = next);
+  };
+}
+
+export function scriptElapsed(value: unknown): string {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return '';
+  // Match Go's formatElapsed: round to seconds and keep minutes even past an hour.
+  const seconds = Math.round(value / 1000);
+  const minutes = Math.floor(seconds / 60);
+  const remainder = seconds % 60;
+  if (!minutes) return `${seconds}s`;
+  return `${minutes}m${remainder ? `${remainder}s` : ''}`;
+}
+
+export function scriptTitle(tool: ToolCall, label: string, envelope?: CodeModeEnvelope) {
+  const id = scriptCellID(tool, envelope);
+  const source = !label && tool.name === 'spawn_script' ? scriptArguments(tool)?.code : '';
+  const line = typeof source === 'string' ? singleLineDisplayText(source) : '';
+  const preview = line.length > 120 ? `${line.slice(0, 119)}…` : line;
+  const state = typeof envelope?.status === 'string' ? envelope.status : '';
+  const live = state === 'yielded' || state === 'running' || state === 'cancelling';
+  const elapsed = scriptElapsed(envelope?.elapsed_ms);
+  const historical = live ? (state === 'cancelling' ? 'cancelling' : 'running') : '';
+  const inFlight =
+    live && Array.isArray(envelope?.calls)
+      ? envelope.calls.filter((call) => call?.status === 'executing').length
+      : 0;
+  const status = live
+    ? `${historical}${elapsed ? ` at ${elapsed}` : ' when checked'}`
+    : id || tool.name !== 'spawn_script'
+      ? [state, state && elapsed].filter(Boolean).join(' · ')
+      : '';
+  return {
+    label,
+    id,
+    preview,
+    live,
+    status,
+    inFlight,
+    completed: state === 'completed',
+    cancelled: state === 'cancelled',
+    unsettled: Array.isArray(envelope?.unsettled_calls) && envelope.unsettled_calls.length > 0,
   };
 }

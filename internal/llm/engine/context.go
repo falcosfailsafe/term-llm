@@ -296,6 +296,16 @@ func (e *Engine) SetMaxToolOutputChars(n int) {
 	e.callbackMu.Unlock()
 }
 
+func (e *Engine) effectiveToolOutputLimit() int {
+	e.callbackMu.RLock()
+	defer e.callbackMu.RUnlock()
+	limit := e.maxToolOutputChars
+	if cc := e.compactionConfig; cc != nil && cc.MaxToolResultChars > 0 && (limit <= 0 || cc.MaxToolResultChars < limit) {
+		limit = cc.MaxToolResultChars
+	}
+	return limit
+}
+
 // QueueRequestModelSwitch requests a same-provider model change for the next
 // provider turn in an active agentic loop. This is intended for reasoning-effort
 // suffix changes while tools are running: the Engine cannot be replaced safely

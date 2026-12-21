@@ -79,6 +79,7 @@ type MessageBlockRenderer struct {
 	reasoningLineOffsets   []int
 	scriptExpandByCallID   map[string]bool
 	scriptHeaders          []ui.ScriptHeaderHit
+	scripts                *historyScriptLabels
 	persistedSubagents     map[string]subagentview.CompletedRun
 	mediaByReference       map[string]core.MediaArtifact
 	firstSegmentType       ui.SegmentType
@@ -524,7 +525,7 @@ func (r *MessageBlockRenderer) renderAssistantMessage(msg *session.Message) stri
 		}
 	}
 
-	for _, part := range msg.Parts {
+	for partIndex, part := range msg.Parts {
 		switch part.Type {
 		case core.PartText:
 			globalOrdinal := r.reasoningOrdinalBase + r.reasoningRenderedCount
@@ -566,7 +567,7 @@ func (r *MessageBlockRenderer) renderAssistantMessage(msg *session.Message) stri
 					hasContent = true
 					continue
 				}
-				r.renderAssistantToolCallPart(&b, part, &hasContent)
+				r.renderAssistantToolCallPart(&b, part, partIndex, &hasContent)
 			}
 			// Skip PartToolResult - they're in user messages and verbose
 		}
@@ -589,19 +590,21 @@ func (r *MessageBlockRenderer) renderAssistantMessage(msg *session.Message) stri
 
 // renderAssistantToolCallPart renders one non-persisted tool-call part,
 // including script header hits, media, and structured diffs.
-func (r *MessageBlockRenderer) renderAssistantToolCallPart(b *strings.Builder, part core.Part, hasContent *bool) {
+func (r *MessageBlockRenderer) renderAssistantToolCallPart(b *strings.Builder, part core.Part, partIndex int, hasContent *bool) {
 	result := r.findToolResult(part.ToolCall.ID)
 	status := ui.ToolSuccess
 	if result != nil && result.IsError {
 		status = ui.ToolError
 	}
 	expanded := r.toolsExpanded
+	var script ui.CodeModeRenderOptions
 	if ui.IsScriptTool(part.ToolCall.Name) {
+		script = r.scriptRenderOptions(partIndex)
 		if override, ok := r.scriptExpandByCallID[part.ToolCall.ID]; ok {
 			expanded = override
 		}
 	}
-	if rendered, ok := ui.RenderCodeModeToolCall(part.ToolCall, result, r.width, expanded, status); ok {
+	if rendered, ok := ui.RenderCodeModeToolCall(part.ToolCall, result, r.width, expanded, status, script); ok {
 		r.recordScriptHeader(b.String(), part.ToolCall.ID, rendered, expanded)
 		b.WriteString(rendered)
 	} else {
@@ -919,7 +922,7 @@ func countLines(s string) int {
 func RenderEmptyHistory(theme *ui.Theme) string {
 	return lipgloss.NewStyle().
 		Foreground(theme.Muted).
-		Render("No messages yet. Type your question and press Enter.\n\n")
+		Render("No messages yet. Type your question and press Enter.") + "\n\n"
 }
 
 // RenderScrollIndicator renders the scroll position indicator.

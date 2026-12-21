@@ -3,6 +3,7 @@ package serve
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/term-llm/term-llm/internal/app/serve/approvalprompt"
@@ -16,7 +17,6 @@ var (
 )
 
 type serveApprovalPrompt = approvalprompt.Prompt
-type serveApprovalOption = approvalprompt.Option
 
 type serveApprovalSubmission struct {
 	Result tools.ApprovalResult
@@ -24,6 +24,7 @@ type serveApprovalSubmission struct {
 }
 
 type servePendingApproval struct {
+	SessionID           string
 	CellID              string
 	ApprovalID          string
 	Path                string
@@ -40,7 +41,9 @@ type servePendingApproval struct {
 }
 
 func (p *servePendingApproval) snapshot() serveApprovalPrompt {
-	return (approvalprompt.Details{CellID: p.CellID, ApprovalID: p.ApprovalID, Path: p.Path, IsWrite: p.IsWrite, IsShell: p.IsShell, IsWorkspace: p.IsWorkspace, WorkDir: p.WorkDir, Scope: p.Scope, Options: p.Options, ResumeAutoAvailable: p.ResumeAutoAvailable, CreatedAt: p.CreatedAt}).Snapshot()
+	prompt := (approvalprompt.Details{CellID: p.CellID, ApprovalID: p.ApprovalID, Path: p.Path, IsWrite: p.IsWrite, IsShell: p.IsShell, IsWorkspace: p.IsWorkspace, WorkDir: p.WorkDir, Scope: p.Scope, Options: p.Options, ResumeAutoAvailable: p.ResumeAutoAvailable, CreatedAt: p.CreatedAt}).Snapshot()
+	prompt.SessionID = p.SessionID
+	return prompt
 }
 
 func (rt *serveRuntime) awaitApproval(target string, isWrite bool, isShell bool, workDir string) (tools.ApprovalResult, error) {
@@ -162,10 +165,10 @@ func (rt *serveRuntime) approvalOutcome(approvalID string, choiceIndex int, canc
 	return "accepted"
 }
 
-func (rt *serveRuntime) submitApproval(approvalID string, choiceIndex int, cancelled bool, resumeAuto bool) error {
+func (rt *serveRuntime) submitApproval(sessionID, approvalID string, choiceIndex int, cancelled bool, resumeAuto bool) error {
 	rt.approvalMu.Lock()
 	pending := rt.pendingApprovals[approvalID]
-	if pending == nil {
+	if pending == nil || (pending.CellID != "" && pending.SessionID != sessionID) {
 		rt.approvalMu.Unlock()
 		return errServeApprovalNotPending
 	}
@@ -251,4 +254,11 @@ func (rt *serveRuntime) pendingApprovalPrompts() []serveApprovalPrompt {
 		func(pending *servePendingApproval) serveApprovalPrompt { return pending.snapshot() },
 		func(prompt serveApprovalPrompt) int64 { return prompt.CreatedAt },
 	)
+}
+
+// sessionApprovalPrompts keeps cell approvals scoped even when a runtime is shared.
+func (rt *serveRuntime) sessionApprovalPrompts(sessionID string) []serveApprovalPrompt {
+	return slices.DeleteFunc(rt.pendingApprovalPrompts(), func(prompt serveApprovalPrompt) bool {
+		return prompt.CellID != "" && prompt.SessionID != sessionID
+	})
 }

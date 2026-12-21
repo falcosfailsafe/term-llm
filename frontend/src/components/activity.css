@@ -412,9 +412,18 @@ h4.activity-section-title {
   border-bottom: 1px solid var(--border);
 }
 
-.script-cell-heading code {
-  overflow-wrap: anywhere;
+.script-cell-identity {
   min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.script-cell-identity h4 {
+  margin: 0;
+}
+
+.script-cell-identity code {
+  display: block;
+  color: var(--text-muted);
 }
 
 .script-cell p {

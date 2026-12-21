@@ -8,11 +8,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/term-llm/term-llm/internal/formatutil"
 	"github.com/term-llm/term-llm/internal/llm/core"
 )
 
 type controlFake struct {
 	code       string
+	label      string
 	cellID     string
 	yield      time.Duration
 	output     int
@@ -21,8 +23,8 @@ type controlFake struct {
 	execResult core.CodeModeCallResult
 }
 
-func (f *controlFake) ExecCodeMode(_ context.Context, code string, yield time.Duration, maxOutputTokens int) (core.CodeModeCallResult, error) {
-	f.code, f.yield, f.output = code, yield, maxOutputTokens
+func (f *controlFake) ExecCodeMode(_ context.Context, code, label string, yield time.Duration, maxOutputTokens int) (core.CodeModeCallResult, error) {
+	f.code, f.label, f.yield, f.output = code, label, yield, maxOutputTokens
 	return f.execResult, nil
 }
 func (f *controlFake) WaitCodeMode(_ context.Context, cellID string, yield time.Duration, maxOutputTokens int) (core.CodeModeCallResult, error) {
@@ -62,6 +64,14 @@ func TestControlToolSchemasUseExactNames(t *testing.T) {
 		props, ok := spec.Schema["properties"].(map[string]interface{})
 		if !ok {
 			t.Fatalf("%s schema", spec.Name)
+		}
+		if spec.Name == ExecName {
+			label, ok := props["label"].(map[string]interface{})
+			if !ok || label["type"] != "string" || label["maxLength"] != formatutil.MaxDisplayLabelRunes {
+				t.Fatalf("spawn label schema: %#v", props["label"])
+			}
+		} else if _, ok := props["label"]; ok {
+			t.Fatalf("%s unexpectedly accepts a label", spec.Name)
 		}
 		if spec.Name == ExecName || spec.Name == WaitName {
 			wait, ok := props["max_wait"].(map[string]interface{})
@@ -128,6 +138,9 @@ func TestExecRendersOrderedPartsAndMetadataEnvelope(t *testing.T) {
 	}
 	if string(envelope["tool_call_id"]) != `"call-outer"` {
 		t.Fatalf("tool_call_id: %s", output.Content)
+	}
+	if _, ok := envelope["label"]; ok {
+		t.Fatalf("unlabelled spawn emitted label: %s", output.Content)
 	}
 	if _, ok := envelope["state"]; ok {
 		t.Fatalf("state values leaked: %s", output.Content)
@@ -304,5 +317,40 @@ func TestScriptStatusDoesNotExposeIntermediateArguments(t *testing.T) {
 	}
 	if !strings.Contains(string(fake.execResult.Calls[0].Arguments), secret) {
 		t.Fatal("render mutated the original audit")
+	}
+}
+
+func TestExecScriptLabel(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		label any
+		want  string
+	}{
+		{"normalized", "  Check    progress  ", "Check progress"},
+		{"rune limit", strings.Repeat("界", 76), strings.Repeat("界", 76)},
+		{"mention", "Check backup@host", ""},
+		{"newline", "Check\nprogress", ""},
+		{"unicode separator", "Check\u2028progress", ""},
+		{"too long", strings.Repeat("界", 77), ""},
+		{"non-string", 123, ""},
+		{"null", nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args, err := json.Marshal(map[string]any{"code": "return 1", "label": tc.label})
+			if err != nil {
+				t.Fatal(err)
+			}
+			fake := &controlFake{}
+			if _, err := NewExec().Execute(controlContext(fake), args); err != nil || fake.code != "return 1" || fake.label != tc.want {
+				t.Fatalf("spawn passed %q, %q to controller: %v", fake.code, fake.label, err)
+			}
+			preview := tc.want
+			if preview == "" {
+				preview = "fresh async JavaScript cell"
+			}
+			if got := NewExec().Preview(args); got != preview {
+				t.Fatalf("preview = %q; want %q", got, preview)
+			}
+		})
 	}
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/term-llm/term-llm/internal/runtimeoutput"
 	"github.com/term-llm/term-llm/internal/session/branchtree"
+	"github.com/term-llm/term-llm/internal/session/codecelldb"
 	"github.com/term-llm/term-llm/internal/session/countdb"
 	"github.com/term-llm/term-llm/internal/session/modelevidence"
 	"github.com/term-llm/term-llm/internal/session/notificationdb"
@@ -1657,7 +1658,6 @@ func initSchema(db *sql.DB) error {
 		if err != nil {
 			return fmt.Errorf("inspect messages table: %w", err)
 		}
-
 		if !markerExists && !sessionsExist && !messagesExist {
 			userTables, err := sqliteutil.UserTableCount(tx)
 			if err != nil {
@@ -1666,7 +1666,7 @@ func initSchema(db *sql.DB) error {
 			if userTables != 0 {
 				return fmt.Errorf("unknown unversioned session schema: found %d unrelated tables; restore a backup or move the database aside to recreate it", userTables)
 			}
-			if _, err := tx.Exec(canonicalSessionSchema + notificationdb.SchemaV68 + authorSchemaV69 + notificationdb.LinkedToolHandoffSchemaV71 + notificationdb.LinkedToolReceiptSchemaV72); err != nil {
+			if _, err := tx.Exec(canonicalSessionSchema + notificationdb.SchemaV68 + authorSchemaV69 + notificationdb.LinkedToolHandoffSchemaV71 + notificationdb.LinkedToolReceiptSchemaV72 + codecelldb.SchemaV82); err != nil {
 				return fmt.Errorf("bootstrap canonical session schema: %w", err)
 			}
 			if err := ensureCurrentSessionIndexes(tx); err != nil {

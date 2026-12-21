@@ -77,7 +77,7 @@ func spawnAgentName(info string) string {
 	return "@agent"
 }
 
-// agentTargetInfo names a lifecycle call's targets by the labels of spawn rows
+// agentTargetInfo names an agent lifecycle call's targets by the labels of spawn rows
 // this tracker already shows, matching each reference by ID or handle. It
 // returns "" unless every target is known and labelled, leaving the tool's
 // count-only preview in place.

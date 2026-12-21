@@ -268,6 +268,7 @@ func (r *chatInvocation) buildChatSessionRuntime(ctx context.Context, launch cha
 		fmt.Fprintf(warnings, "warning: fast provider setup failed: %v\n", fastErr)
 	}
 	engine := runtime.NewEngine(provider, cfg)
+	engine.SetCodeModeCellIDReserver(session.CodeCellIDReserver(store))
 
 	// Set up debug logger if enabled.
 	// We close the logger manually after MCP cleanup (not via defer) because

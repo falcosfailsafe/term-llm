@@ -16,7 +16,7 @@ func projectControlOutput(output ToolOutput, envelope map[string]json.RawMessage
 	raw, err := MarshalCodeModeJSON(envelope)
 	if err != nil || len(raw) >= maxChars {
 		minimal := map[string]json.RawMessage{}
-		for _, key := range []string{"cell_id", "tool_call_id", "status", "state_committed", "error_code", "has_more_output", "output_limited"} {
+		for _, key := range []string{"cell_id", "label", "tool_call_id", "status", "elapsed_ms", "state_committed", "error_code", "has_more_output", "output_limited"} {
 			if value, ok := envelope[key]; ok && !((key == "has_more_output" || key == "output_limited") && string(value) == "false") {
 				minimal[key] = value
 			}

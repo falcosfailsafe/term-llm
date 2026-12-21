@@ -27,7 +27,7 @@ export class ChildSessionStore {
   readonly activitySessionId = signal('');
   readonly activity = signal<ActivitySnapshot | null>(null);
   readonly activityStale = signal(false);
-  // Scripts stay out of the Activity UI but still need timely background reconciliation.
+  // Script cells need timely reconciliation even while the Activity sheet is closed.
   readonly activityActive = computed(
     () =>
       activeExecutionCount(this.activity.value) > 0 ||

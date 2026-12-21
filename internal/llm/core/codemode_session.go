@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 )
@@ -10,7 +11,7 @@ import (
 // cells. Tools must fail closed without it; a script cannot manufacture a
 // controller or address another engine's cells.
 type CodeModeController interface {
-	ExecCodeMode(ctx context.Context, code string, yield time.Duration, maxOutputTokens int) (CodeModeCallResult, error)
+	ExecCodeMode(ctx context.Context, code, label string, yield time.Duration, maxOutputTokens int) (CodeModeCallResult, error)
 	WaitCodeMode(ctx context.Context, cellID string, yield time.Duration, maxOutputTokens int) (CodeModeCallResult, error)
 	CancelCodeMode(ctx context.Context, cellID string) (CodeModeCallResult, error)
 }
@@ -19,6 +20,7 @@ type CodeModeController interface {
 // already ordered and materialized; Calls are incremental audit metadata.
 type CodeModeCallResult struct {
 	CellID               string
+	Label                string
 	Status               string
 	Error                string
 	ErrorCode            string
@@ -72,9 +74,18 @@ type CodeModeAuthority interface {
 }
 type CodeModeAuthorityCapture func(context.Context, CodeModeCellRef, []string) (CodeModeAuthority, error)
 
+// CodeModeCellIDReserver claims an ID in durable session storage. A false
+// result with no error indicates a collision, not a missing session.
+type CodeModeCellIDReserver func(ctx context.Context, sessionID, cellID string) (bool, error)
+
+// ErrCodeModeCellSessionMissing allows a host without a persisted session row
+// to request in-memory reservation without logging a store failure.
+var ErrCodeModeCellSessionMissing = errors.New("no persisted session for script cell ID")
+
 // CodeModeCellSummary is a bounded process-local lifecycle projection, without script or output bodies.
 type CodeModeCellSummary struct {
 	CellID         string `json:"cell_id"`
+	Label          string `json:"label,omitempty"`
 	Status         string `json:"status"`
 	StartedAt      int64  `json:"started_at"`
 	ElapsedMS      int64  `json:"elapsed_ms"`
@@ -83,6 +94,7 @@ type CodeModeCellSummary struct {
 	UnsettledCalls int    `json:"unsettled_calls"`
 	WaitingCalls   int    `json:"waiting_calls,omitempty"`
 	ErrorCode      string `json:"error_code,omitempty"`
+	RecallExpired  bool   `json:"-"` // A cancelling cell whose recall scope has ended.
 }
 
 // ContextWithCodeModeToolPause lets trusted approval transports park executing

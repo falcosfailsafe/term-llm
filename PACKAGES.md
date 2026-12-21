@@ -254,6 +254,7 @@ One line per root-module package, generated from package doc comments by `make d
 - `internal/session/authordb` — owns the additive display-attribution schema and batched directory queries.
 - `internal/session/branchtree` — defines and orders the persisted conversation fork tree.
 - `internal/session/cacherouting` — owns the sessions.cache_routing_id schema and SQL: the provider prompt-cache routing ID that forks inherit and compaction replaces.
+- `internal/session/codecelldb` — owns the durable, session-scoped script cell ID reservations.
 - `internal/session/compactiondb` — handles the SQLite boundary between archived and in-flight messages.
 - `internal/session/countdb` — owns the triggers that maintain sessions.message_count.
 - `internal/session/modelevidence` — owns SQL for a session's observed model selection and context window.

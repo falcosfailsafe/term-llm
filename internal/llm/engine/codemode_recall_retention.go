@@ -83,7 +83,7 @@ func (a *codeModeAsyncCell) purgeRecall() (running bool) {
 func (a *codeModeAsyncCell) expiredRecallReceipt() *codeModeAsyncCell {
 	a.purgeRecall()
 	return &codeModeAsyncCell{
-		sessions: a.sessions, id: a.id, sessionID: a.sessionID,
+		sessions: a.sessions, id: a.id, label: a.label, sessionID: a.sessionID,
 		started: a.started, ended: a.ended, changed: make(chan struct{}),
 		done: true, observed: true, recallTombstone: true,
 	}
@@ -95,7 +95,7 @@ func (a *codeModeAsyncCell) expiredRecallObservation(yield time.Duration, maxOut
 		unsettled = a.unsettledRecallEffects()
 	}
 	return core.CodeModeCallResult{
-		CellID: a.id, Status: "failed", ErrorCode: recallExpiredCode,
+		CellID: a.id, Label: a.label, Status: "failed", ErrorCode: recallExpiredCode,
 		Error: "script output is available only within the run that used session recall", IsError: true,
 		RecallOutput: true, UnsettledCalls: unsettled,
 		Yield: yield, Elapsed: time.Since(a.started), MaxOutputTokens: maxOutputTokens,
@@ -110,7 +110,7 @@ func (a *codeModeAsyncCell) expiredRecallSummary() core.CodeModeCellSummary {
 		elapsed = a.ended.Sub(a.started)
 	}
 	return core.CodeModeCellSummary{
-		CellID: a.id, Status: status, Live: true,
+		CellID: a.id, Label: a.label, Status: status, Live: true, RecallExpired: true,
 		StartedAt: a.started.UnixMilli(), ElapsedMS: elapsed.Milliseconds(),
 		UnsettledCalls: len(a.unsettledRecallEffects()),
 	}

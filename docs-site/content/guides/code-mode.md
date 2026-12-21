@@ -15,11 +15,14 @@ loops, several calls, filtering or an activated skill module are useful.
 ## Cell contract
 
 ```json
-{"code":"const r = await tools['catalogue__detail']({id: 3}); text(r.structuredContent.title); store('lastId', 3);","max_wait":60,"max_output_tokens":10000}
+{"code":"const r = await tools['catalogue__detail']({id: 3}); text(r.structuredContent.title); store('lastId', 3);","label":"Look up item details","max_wait":60,"max_output_tokens":10000}
 ```
 
 `code` is an async **function body**: await and return work; use dynamic
 `import('skill:name')`, not rewritten static imports. Every cell has fresh globals.
+Give long-running cells a short, user-visible `label` (one line, at most 76 characters,
+no `@`). Invalid labels are ignored without stopping the script. A valid label is fixed
+for that cell and echoed in its spawn, wait and cancel receipts.
 
 | Global | Contract |
 |---|---|
@@ -180,11 +183,14 @@ host call or grant access to a missing tool.
 
 ## Execution lifecycle
 
-`spawn_script` returns a `cell_id` and an observation of that cell. If it is still active,
-call `wait_script` with the returned ID to collect **only new output** or completion:
+`spawn_script` returns a `cell_id` and an observation of that cell. New IDs look like
+`s3k9x`: `s` followed by four lowercase Crockford base32 symbols. IDs are scoped to the
+session; saved sessions reserve issued IDs across restarts, and forks inherit those
+reservations. The cells themselves are not saved. If the cell is still active, call
+`wait_script` with the exact returned ID to collect **only new output** or completion:
 
 ```json
-{"cell_id":"<actual ID from exec>","max_wait":60,"max_output_tokens":10000}
+{"cell_id":"s3k9x","max_wait":60,"max_output_tokens":10000}
 ```
 
 `max_wait` is an observation deadline in seconds: **0–600**, default **60**.

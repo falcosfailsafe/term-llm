@@ -126,7 +126,7 @@ export type HubStatus = { "reachable": boolean; "state": string; "latency_ms": n
 
 export type CoreCodeModeCallOutcome = { "arguments"?: unknown; "arguments_omitted"?: boolean; "call_id": string; "name": string; "status": string; "outcome": string; "error"?: string; "isError"?: boolean; "guardian_reviews"?: (CoreGuardianReview)[]; };
 
-export type CoreCodeModeCellSummary = { "cell_id": string; "status": string; "started_at": number; "elapsed_ms": number; "live": boolean; "has_more_output": boolean; "unsettled_calls": number; "waiting_calls"?: number; "error_code"?: string; };
+export type CoreCodeModeCellSummary = { "cell_id": string; "label"?: string; "status": string; "started_at": number; "elapsed_ms": number; "live": boolean; "has_more_output": boolean; "unsettled_calls": number; "waiting_calls"?: number; "error_code"?: string; };
 
 export type CoreDiffComment = { "id": string; "parent_id"?: string; "path": string; "scope"?: string; "side": string; "line": number; "file_change_seq": number; "line_text": string; "context_before"?: (CoreDiffCommentContextLine)[]; "context_after"?: (CoreDiffCommentContextLine)[]; "instruction": string; };
 

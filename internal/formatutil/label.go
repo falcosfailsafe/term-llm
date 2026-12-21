@@ -28,6 +28,15 @@ func NormalizeDisplayLabel(label string) string {
 	return label
 }
 
+// SingleLineDisplayLabel normalizes a display label only if the original
+// input contains no line breaks.
+func SingleLineDisplayLabel(label string) string {
+	if strings.ContainsAny(label, "\r\n\v\f\u0085\u2028\u2029") {
+		return ""
+	}
+	return NormalizeDisplayLabel(label)
+}
+
 // ValidDisplayLabel reports whether an optional label is absent or usable as
 // one. A blank label is valid: the caller simply has nothing to show.
 func ValidDisplayLabel(label string) error {

@@ -97,7 +97,7 @@ func TestSessionStateOmitsResolvedAskUserBeforeWorkerCleanup(t *testing.T) {
 			// Returning to the session must not turn these retained gates into forms.
 			for _, runtime := range []*serveRuntime{rt, aliasRT} {
 				state := map[string]any{}
-				srv.addSessionStateRuntimePrompts(state, runtime)
+				srv.addSessionStateRuntimePrompts(state, runtime, "")
 				if _, ok := state["pending_ask_user"]; ok {
 					encoded, _ := json.Marshal(state)
 					t.Errorf("resolved question restored as pending: %s", encoded)

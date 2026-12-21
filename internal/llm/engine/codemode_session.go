@@ -25,6 +25,9 @@ type codeModeSessions struct {
 	engine       *Engine
 	store        *codeModeStore
 	outputSettle time.Duration // zero uses codeModeOutputSettle
+	mintID       func(func(string) (bool, error)) (string, error)
+	idReserver   core.CodeModeCellIDReserver // protected by engine.codeModeMu
+	issuedIDs    sync.Map                    // session ID and cell ID, including reservations made when storage was unavailable
 
 	mu       sync.Mutex // per-engine admission/reset lock, never a process-wide web-session lock
 	sessions map[string]*codeModeSessionCells
@@ -32,12 +35,13 @@ type codeModeSessions struct {
 }
 
 func newCodeModeSessions(engine *Engine) *codeModeSessions {
-	return &codeModeSessions{engine: engine, store: newCodeModeStore(), sessions: map[string]*codeModeSessionCells{}}
+	return &codeModeSessions{engine: engine, store: newCodeModeStore(), mintID: codemode.MintCellID, sessions: map[string]*codeModeSessionCells{}}
 }
 
 type codeModeAsyncCell struct {
 	sessions         *codeModeSessions
 	id               string
+	label            string
 	sessionID        string
 	capability       *nestedCell
 	owner            *codeModeSessionCells
@@ -344,7 +348,7 @@ func (a *codeModeAsyncCell) outputSettleDuration() time.Duration {
 
 func (a *codeModeAsyncCell) observe(ctx context.Context, yield time.Duration, waitForOutput bool, maxOutputTokens int) core.CodeModeCallResult {
 	maxOutputTokens = resolveOutputTokens(maxOutputTokens)
-	budget := codeModeOutputBudget{tokens: maxOutputTokens, chars: a.sessions.engine.effectiveToolOutputLimit(), callID: core.CallIDFromContext(ctx)}
+	budget := core.CodeModeOutputBudget{Tokens: maxOutputTokens, Chars: a.sessions.engine.effectiveToolOutputLimit(), CallID: core.CallIDFromContext(ctx)}
 	run := recallRunFrom(ctx)
 	yield = max(yield, 0)
 	observeNow := func() core.CodeModeCallResult {
@@ -462,9 +466,9 @@ func (a *codeModeAsyncCell) drainPartsLocked(maxBytes int) ([]core.ToolContentPa
 	return parts, media.artifacts, limited
 }
 
-func (a *codeModeAsyncCell) observationLocked(run *recallRun, drain bool, yield time.Duration, status string, budget codeModeOutputBudget) core.CodeModeCallResult {
+func (a *codeModeAsyncCell) observationLocked(run *recallRun, drain bool, yield time.Duration, status string, budget core.CodeModeOutputBudget) core.CodeModeCallResult {
 	if a.recallUnavailable(run, a.recallTainted()) {
-		return a.expiredRecallObservation(yield, budget.tokens)
+		return a.expiredRecallObservation(yield, budget.Tokens)
 	}
 	// Parts are protected by a.mu, but the bridge can independently taint
 	// the cell and record an audit entry. Snapshot before deciding whether
@@ -475,7 +479,7 @@ func (a *codeModeAsyncCell) observationLocked(run *recallRun, drain bool, yield 
 	}
 	tainted := a.recallTainted()
 	if a.recallUnavailable(run, tainted) {
-		return a.expiredRecallObservation(yield, budget.tokens)
+		return a.expiredRecallObservation(yield, budget.Tokens)
 	}
 	var calls, unsettled []core.CodeModeCallOutcome
 	if drain {
@@ -484,6 +488,7 @@ func (a *codeModeAsyncCell) observationLocked(run *recallRun, drain bool, yield 
 	}
 	result := core.CodeModeCallResult{
 		CellID:               a.id,
+		Label:                a.label,
 		RecallOutput:         tainted,
 		Status:               status,
 		Error:                a.err,
@@ -492,7 +497,7 @@ func (a *codeModeAsyncCell) observationLocked(run *recallRun, drain bool, yield 
 		StateBytes:           a.stateBytes,
 		StateOverwrittenKeys: append([]string(nil), a.stateOverwritten...),
 
-		MaxOutputTokens: budget.tokens,
+		MaxOutputTokens: budget.Tokens,
 		OutputTruncated: a.truncated,
 
 		HasMoreOutput:  len(a.parts) > 0,
@@ -504,7 +509,7 @@ func (a *codeModeAsyncCell) observationLocked(run *recallRun, drain bool, yield 
 		Elapsed:        time.Since(a.started),
 	}
 	if drain && len(a.parts) > 0 {
-		result.Parts, result.Media, result.OutputLimited = a.drainPartsLocked(budget.textBytes(result))
+		result.Parts, result.Media, result.OutputLimited = a.drainPartsLocked(budget.TextBytes(result))
 	}
 	result.HasMoreOutput = len(a.parts) > 0
 	result.IsError = result.Status == "failed" || result.Status == "cancelled" || result.Status == "unknown" || result.Status == "busy"
@@ -512,7 +517,7 @@ func (a *codeModeAsyncCell) observationLocked(run *recallRun, drain bool, yield 
 		result.IsError = false
 	}
 	if tainted && a.recallExpired() {
-		return a.expiredRecallObservation(yield, budget.tokens)
+		return a.expiredRecallObservation(yield, budget.Tokens)
 	}
 	return result
 }
@@ -629,7 +634,7 @@ func liveIDs(o *codeModeSessionCells) []string {
 	sort.Strings(ids)
 	return ids
 }
-func (s *codeModeSessions) exec(ctx context.Context, code string, yield time.Duration, maxOutputTokens int, send corestream.Sender) (core.CodeModeCallResult, error) {
+func (s *codeModeSessions) exec(ctx context.Context, code, label string, yield time.Duration, maxOutputTokens int, send corestream.Sender) (core.CodeModeCallResult, error) {
 	if !codemode.Available() {
 		return core.CodeModeCallResult{Status: "failed", Error: "code mode unavailable", ErrorCode: "unavailable", IsError: true}, nil
 	}
@@ -641,7 +646,10 @@ func (s *codeModeSessions) exec(ctx context.Context, code string, yield time.Dur
 		return core.CodeModeCallResult{Status: "failed", Error: "code_limit", ErrorCode: "code_limit", IsError: true}, nil
 	}
 	sessionID := core.SessionIDFromContext(ctx)
-	cellID := "cm_" + core.NewSyntheticToolCallID()
+	cellID, err := s.mintCellID(ctx, sessionID)
+	if err != nil {
+		return core.CodeModeCallResult{Status: "failed", Error: err.Error(), ErrorCode: "cell_id_unavailable", IsError: true}, nil
+	}
 	owned, release, admissionErr := restart.Detached(context.WithoutCancel(ctx))
 	if admissionErr != nil {
 		return core.CodeModeCallResult{Status: "failed", Error: admissionErr.Error(), ErrorCode: "unavailable", IsError: true}, nil
@@ -690,7 +698,7 @@ func (s *codeModeSessions) exec(ctx context.Context, code string, yield time.Dur
 	capability.sessionPermits = owner.permits
 	capability.inflight = owner.inflight
 	a := newCodeModeAsyncCell(s, cellID, sessionID, capability)
-	a.owner = owner
+	a.label, a.owner = label, owner
 	a.cancel = cancel
 	state, versions := s.store.Snapshot(sessionID)
 	a.versions = versions
@@ -707,7 +715,7 @@ func (s *codeModeSessions) exec(ctx context.Context, code string, yield time.Dur
 		s.mu.Unlock()
 		capability.Close()
 		cancel()
-		return core.CodeModeCallResult{CellID: cellID, Status: "failed", Error: err.Error(), ErrorCode: "start_failed", IsError: true}, nil
+		return core.CodeModeCallResult{CellID: cellID, Label: label, Status: "failed", Error: err.Error(), ErrorCode: "start_failed", IsError: true}, nil
 	}
 	// Interrupt and finished both take s.mu, so neither can miss this lease.
 	s.engine.callbackMu.Lock()
@@ -828,8 +836,8 @@ type codeModeController struct {
 	send   corestream.Sender
 }
 
-func (c *codeModeController) ExecCodeMode(ctx context.Context, code string, yield time.Duration, maxOutputTokens int) (core.CodeModeCallResult, error) {
-	return c.engine.codeModeSessions.exec(ctx, code, yield, maxOutputTokens, c.send)
+func (c *codeModeController) ExecCodeMode(ctx context.Context, code, label string, yield time.Duration, maxOutputTokens int) (core.CodeModeCallResult, error) {
+	return c.engine.codeModeSessions.exec(ctx, code, label, yield, maxOutputTokens, c.send)
 }
 
 func (c *codeModeController) WaitCodeMode(ctx context.Context, cellID string, yield time.Duration, maxOutputTokens int) (core.CodeModeCallResult, error) {
@@ -848,7 +856,7 @@ func (e *Engine) ExecCodeMode(ctx context.Context, code string, yield time.Durat
 	if e == nil || e.codeModeSessions == nil {
 		return core.CodeModeCallResult{Status: "failed", Error: "code mode session manager unavailable", ErrorCode: "unavailable", IsError: true}, nil
 	}
-	return e.codeModeSessions.exec(ctx, code, yield, maxOutputTokens, corestream.Sender{})
+	return e.codeModeSessions.exec(ctx, code, "", yield, maxOutputTokens, corestream.Sender{})
 }
 
 // WaitCodeMode observes new output or completion without ever cancelling.

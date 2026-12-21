@@ -59,6 +59,7 @@ type StreamingState struct {
 // RenderState holds all state needed for rendering
 type RenderState struct {
 	Messages                    []session.Message
+	HistorySignature            uint64          // Optional cached signature of Messages; zero computes it here.
 	Streaming                   *StreamingState // nil if not streaming
 	Viewport                    ViewportState
 	Input                       InputState
@@ -120,10 +121,12 @@ type ChatRenderer interface {
 // sigCacheEntry caches the expensive messagePartsSignature result for a message.
 // Validity is checked via cheap comparisons before reuse.
 type sigCacheEntry struct {
-	textLen  int
-	partsCnt int
-	textHash uint64 // FNV-1a of TextContent for same-length change detection
-	sig      uint64
+	textLen       int
+	partsCnt      int
+	textHash      uint64 // FNV-1a of TextContent for same-length change detection
+	sig           uint64
+	scriptArgs    map[int]scriptArgsSignatureEntry
+	scriptResults map[int]scriptResultSignatureEntry
 }
 
 // UserMessageAnchor locates a rendered user prompt in history content.
@@ -145,6 +148,7 @@ type Renderer struct {
 	// Caches
 	blockCache *BlockCache
 	sigCache   map[int64]sigCacheEntry // message ID → cached parts signature
+	scripts    historyScriptLabels
 
 	// Streaming state
 	streaming *StreamingBlock
@@ -385,6 +389,11 @@ func (r *Renderer) renderHistory(state RenderState) string {
 	r.lastReasoningHeaderCount = 0
 	r.lastScriptLineHits = make(map[int]ui.ScriptHeaderHit)
 	r.lastUserMessageAnchors = nil
+	sig := state.HistorySignature
+	if sig == 0 {
+		sig = r.CachedHistorySignature(state.Messages)
+	}
+	r.prepareScriptLabels(state.Messages, sig)
 	if len(state.Messages) == 0 {
 		return ""
 	}
@@ -539,6 +548,7 @@ func (r *Renderer) CachedHistorySignature(messages []session.Message) uint64 {
 		return MessageHistorySignature(messages)
 	}
 	h := uint64(fnv64Offset)
+	scripts := make(scriptSignatureBatch)
 	for i := range messages {
 		msg := &messages[i]
 		h = writeInt64Hash(h, msg.ID)
@@ -546,6 +556,7 @@ func (r *Renderer) CachedHistorySignature(messages []session.Message) uint64 {
 		h = writeStringHash(h, string(msg.Role))
 		h = writeBoolHash(h, msg.CompactionTail)
 		h = writeUint64Hash(h, r.cachedPartsSignature(msg))
+		h = scripts.signature(r, h, msg)
 	}
 	return h
 }
@@ -555,6 +566,7 @@ func (r *Renderer) getOrRenderBlock(msg *session.Message, index int, messages []
 	projectionSignature := persistedSubagentSignature(msg, persistedSubagents)
 	cacheKey := r.blockCacheKey(msg, index, projectionSignature)
 	cacheKey.scriptExpansionSignature = scriptExpansionSignature(msg, scriptOverrides, r.toolsExpanded)
+	cacheKey.scriptPresentationSignature = r.scripts.blocks[index].fingerprint
 	block := r.blockCache.Get(cacheKey)
 	if block == nil {
 		block = r.renderMessageBlockWithOverrides(msg, index, messages, 0, nil, scriptOverrides, persistedSubagents)
@@ -641,7 +653,7 @@ func (r *Renderer) cachedPartsSignature(msg *session.Message) uint64 {
 // Only samples the first and last 64 bytes plus the length to avoid O(n)
 // hashing on every frame for large messages. Uses inline FNV-1a to avoid
 // heap allocations from fnv.New64a() and []byte conversions.
-func quickTextHash(s string) uint64 {
+func quickTextHash[S ~string | ~[]byte](s S) uint64 {
 	h := uint64(fnv64Offset)
 	n := len(s)
 	if n <= 128 {
@@ -779,6 +791,7 @@ func (r *Renderer) renderMessageBlockWithOverrides(msg *session.Message, index i
 	rb.SetReasoningConfig(r.reasoningConfig)
 	rb.SetReasoningExpansionOverrides(reasoningOrdinalBase, reasoningOverrides)
 	rb.SetScriptExpansionOverrides(scriptOverrides)
+	rb.scripts = &r.scripts
 	rb.SetPersistedSubagents(persistedSubagents)
 	return rb.Render(msg)
 }

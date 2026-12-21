@@ -1,4 +1,4 @@
-import { codeModeDisplayTool, isCodeModeTool } from './code-mode';
+import { codeModeDisplayTool, isCodeModeTool, readCodeModeReceipt } from './code-mode';
 import { publishedMediaKind } from './published-media';
 import { authorFrom } from './authors';
 import { responseContentParts, responseSubagentProgress } from './response';
@@ -89,6 +89,49 @@ const mediaArtifacts = (value: unknown, rebase: (value: string) => string): Medi
     .filter((item): item is MediaArtifact => item !== null);
 };
 
+interface AskUserQuestion {
+  header: string;
+  question: string;
+  multiSelect: boolean;
+  options: { label: string; description: string }[];
+}
+
+export function parseAskUserQuestions(raw: string): AskUserQuestion[] | null {
+  try {
+    const value = JSON.parse(raw) as Record<string, unknown>;
+    if (!value || !Array.isArray(value.questions) || !value.questions.length) return null;
+    const questions = value.questions.map((entry) => {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
+      const question = entry as Record<string, unknown>;
+      const prompt = typeof question.question === 'string' ? question.question.trim() : '';
+      if (!prompt) return null;
+      const options = Array.isArray(question.options)
+        ? question.options
+            .map((option) => {
+              if (!option || typeof option !== 'object' || Array.isArray(option)) return null;
+              const item = option as Record<string, unknown>;
+              const label = typeof item.label === 'string' ? item.label.trim() : '';
+              if (!label) return null;
+              return {
+                label,
+                description: typeof item.description === 'string' ? item.description.trim() : '',
+              };
+            })
+            .filter((option): option is { label: string; description: string } => Boolean(option))
+        : [];
+      return {
+        header: typeof question.header === 'string' ? question.header.trim() : '',
+        question: prompt,
+        multiSelect: question.multi_select === true,
+        options,
+      };
+    });
+    return questions.every(Boolean) ? (questions as AskUserQuestion[]) : null;
+  } catch {
+    return null;
+  }
+}
+
 function hasOrderedImage(tool: ToolCall): boolean {
   return Boolean(tool.contentParts?.some((part) => part.type === 'image' && part.url));
 }
@@ -103,7 +146,8 @@ export function toolResultPresentation(tool: ToolCall) {
     tool.name === 'view_image' ||
     tool.name === 'show_image' ||
     (!generatesImage && hasOrderedImage(tool));
-  const displayTool = codeModeDisplayTool(tool);
+  const receipt = readCodeModeReceipt(tool);
+  const displayTool = codeModeDisplayTool(tool, receipt);
   const textResult =
     !displayTool.contentParts?.length &&
     !failed &&
@@ -113,7 +157,7 @@ export function toolResultPresentation(tool: ToolCall) {
   const hasDetailsResult =
     outputInDetails &&
     Boolean(displayTool.contentParts?.length || displayTool.images?.length || textResult);
-  return { codeMode, failed, displayTool, outputInDetails, textResult, hasDetailsResult };
+  return { codeMode, receipt, failed, displayTool, outputInDetails, textResult, hasDetailsResult };
 }
 
 function mergeToolMedia(tool: ToolCall, images: string[], media: MediaArtifact[]) {

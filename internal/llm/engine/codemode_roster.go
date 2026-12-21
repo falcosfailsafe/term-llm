@@ -2,10 +2,8 @@ package engine
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"maps"
-	"sort"
-	"strings"
 	"time"
 
 	"github.com/term-llm/term-llm/internal/codemode"
@@ -20,6 +18,37 @@ func (e *Engine) SetCodeModeAuthorityCapture(capture core.CodeModeAuthorityCaptu
 	defer e.codeModeMu.Unlock()
 	e.codeModeCapture = capture
 }
+
+// SetCodeModeCellIDReserver installs the host's durable reservation hook.
+func (e *Engine) SetCodeModeCellIDReserver(reserve core.CodeModeCellIDReserver) {
+	e.codeModeMu.Lock()
+	defer e.codeModeMu.Unlock()
+	e.codeModeSessions.idReserver = reserve
+}
+
+func (s *codeModeSessions) mintCellID(ctx context.Context, sessionID string) (string, error) {
+	s.engine.codeModeMu.Lock()
+	reserve := s.idReserver
+	s.engine.codeModeMu.Unlock()
+	return s.mintID(func(id string) (bool, error) {
+		// Remember durable IDs too, so losing access to storage cannot reuse
+		// a candidate this engine has already encountered for the session.
+		if _, seen := s.issuedIDs.LoadOrStore([2]string{sessionID, id}, struct{}{}); seen {
+			return false, nil
+		}
+		if reserve != nil && sessionID != "" {
+			ok, err := reserve(context.WithoutCancel(ctx), sessionID, id)
+			if err == nil {
+				return ok, nil
+			}
+			if logger, ok := s.engine.debugLogger.(interface{ LogDiagnostic(string, map[string]any) }); ok && !errors.Is(err, core.ErrCodeModeCellSessionMissing) {
+				logger.LogDiagnostic("code_mode_cell_id_reservation_failed", map[string]any{"session_id": sessionID, "error": err.Error()})
+			}
+		}
+		return true, nil
+	})
+}
+
 func (e *Engine) captureCodeModeAuthority(ctx context.Context, ref core.CodeModeCellRef, c *nestedCell) error {
 	e.codeModeMu.Lock()
 	capture := e.codeModeCapture
@@ -101,15 +130,10 @@ func (e *Engine) CodeModeCells(sessionID string) []core.CodeModeCellSummary {
 		if a.done {
 			elapsed = a.ended.Sub(a.started)
 		}
-		result = append(result, core.CodeModeCellSummary{CellID: a.id, Status: status, WaitingCalls: waiting, Live: live[a.id], StartedAt: a.started.UnixMilli(), ElapsedMS: elapsed.Milliseconds(), HasMoreOutput: len(a.parts) > 0, UnsettledCalls: unsettled, ErrorCode: a.errCode})
+		result = append(result, core.CodeModeCellSummary{CellID: a.id, Label: a.label, Status: status, WaitingCalls: waiting, Live: live[a.id], StartedAt: a.started.UnixMilli(), ElapsedMS: elapsed.Milliseconds(), HasMoreOutput: len(a.parts) > 0, UnsettledCalls: unsettled, ErrorCode: a.errCode})
 		a.mu.Unlock()
 	}
-	sort.Slice(result, func(i, j int) bool {
-		if result[i].StartedAt == result[j].StartedAt {
-			return result[i].CellID < result[j].CellID
-		}
-		return result[i].StartedAt < result[j].StartedAt
-	})
+	core.SortCodeModeCells(result)
 	return result
 }
 
@@ -123,19 +147,6 @@ func (e *Engine) HasLiveCodeModeCells(sessionID string) bool {
 	defer s.mu.Unlock()
 	o := s.sessions[sessionID]
 	return o != nil && len(o.live) > 0
-}
-func (e *Engine) codeModeRoster(sessionID string) string {
-	cells := e.CodeModeCells(sessionID)
-	if len(cells) == 0 {
-		return ""
-	}
-	var b strings.Builder
-	b.WriteString("<live_code_cells>\n")
-	for _, a := range cells {
-		fmt.Fprintf(&b, "%s %s live=%t more_output=%t unsettled=%d\n", a.CellID, a.Status, a.Live, a.HasMoreOutput, a.UnsettledCalls)
-	}
-	b.WriteString("</live_code_cells>\nUp to eight live scripts per session. Use wait_script/cancel_script with these handles. Collect session recall output this turn. Other cells survive turn end; human Stop cancels all. Never replay uncertain effects.")
-	return b.String()
 }
 
 // HasAnyCodeModeCells protects a runtime that lends its engine to more than one session.
@@ -189,12 +200,7 @@ func (a *codeModeAsyncCell) dropRetainedLocked() {
 	a.pendingBytes = 0
 }
 
-// codeModeTurnContext is deliberately separate from the durable transcript.
-// Its receipts may change or disappear between requests and engine lifetimes.
+// codeModeTurnContext is process-local, separate from the durable transcript.
 func (e *Engine) codeModeTurnContext(id string) []core.Message {
-	roster := e.codeModeRoster(id)
-	if roster == "" {
-		return nil
-	}
-	return []core.Message{{Role: core.RoleDeveloper, Parts: []core.Part{{Type: core.PartText, Text: roster}}}}
+	return core.CodeModeRosterMessage(e.CodeModeCells(id))
 }

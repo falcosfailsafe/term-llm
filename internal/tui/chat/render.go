@@ -461,13 +461,14 @@ func (m *Model) viewAltScreenEnsureHistory() {
 		m.viewCache.historyWidth == m.width &&
 		m.viewCache.historyScrollOffset == m.scrollOffset
 	if !historyValid {
-		historySig := m.chatRenderer.CachedHistorySignature(reasoningDisplayMessages(m.messages))
+		messages, offset := m.historyWindow()
+		historySig := m.chatRenderer.CachedHistorySignature(messages)
 		if m.viewCache.historyValid && m.viewCache.historySignature == historySig && m.viewCache.historyWidth == m.width {
 			// Content unchanged despite invalidation (e.g. scroll offset change) — restore validity.
 			m.viewCache.historyScrollOffset = m.scrollOffset
 		} else {
 			m.resetAltScreenStreamingAppendCache()
-			m.viewCache.historyContent = m.renderHistory()
+			m.viewCache.historyContent = m.renderHistoryWindow(messages, offset, historySig)
 			m.viewCache.historyLines = splitViewportContentLines(m.viewCache.historyContent)
 			m.viewCache.historyMsgCount = len(m.messages)
 			m.viewCache.historySignature = historySig
@@ -1182,6 +1183,7 @@ func formatChatElapsed(elapsed time.Duration) string {
 
 type statusSegment struct {
 	text      string
+	compact   string // Try this before dropping the segment at its priority.
 	priority  int
 	essential bool
 	isUsage   bool // marks the context-usage segment so candidates can swap variants
@@ -1323,6 +1325,7 @@ func (m *Model) appendStatusModeSegments(segments []statusSegment, styles status
 	if backgroundRuns > 0 {
 		segments = append(segments, newStatusSegment(styles.muted.Render(fmt.Sprintf("%d bg", backgroundRuns)), 15, false))
 	}
+	segments = m.appendScriptStatusSegment(segments, styles)
 	if m.directShellComposerActive() {
 		segments = append(segments, newStatusSegment(styles.error.Render("shell mode"), 0, true))
 	}
@@ -1349,34 +1352,12 @@ func (m *Model) appendStatusActivitySegments(segments []statusSegment, styles st
 	return segments
 }
 
-func statusTextOptions(full, short string) []string {
-	if full == "" {
-		return []string{""}
-	}
-	options := []string{full}
-	if short != "" && ui.StripANSI(short) != ui.StripANSI(full) {
-		options = append(options, short)
-	}
-	return append(options, "")
-}
-
-func statusUsageOptions(full, short string) []string {
-	options := []string{full}
-	if short != "" && short != full {
-		options = append(options, short)
-	}
-	if full != "" {
-		options = append(options, "")
-	}
-	return options
-}
-
 func (m *Model) statusLineCandidates(styles statusLineStyles, bases [][]statusSegment, usageLong, usageShort string) [][]statusSegment {
 	toolsFull, toolsShort := m.statusLineToolsParts(styles.success)
 	mcpFull, mcpShort := m.statusLineMCPParts(styles.success, styles.muted)
-	toolOptions := statusTextOptions(toolsFull, toolsShort)
-	mcpOptions := statusTextOptions(mcpFull, mcpShort)
-	usageOptions := statusUsageOptions(usageLong, usageShort)
+	toolOptions := ui.StatusTextOptions(toolsFull, toolsShort)
+	mcpOptions := ui.StatusTextOptions(mcpFull, mcpShort)
+	usageOptions := ui.StatusTextOptions(usageLong, usageShort)
 	measurements := newStatusOptionMeasurements(styles.muted, usageOptions, toolOptions, mcpOptions)
 
 	var candidates [][]statusSegment
@@ -1498,13 +1479,9 @@ func fitStatusLine(candidates [][]statusSegment, rightVariants []string, separat
 	if rightWidth >= width {
 		return ansi.Cut(right, 0, width)
 	}
-	fallback := candidates[len(candidates)-1]
-	left := joinStatusSegments(dropStatusSegments(fallback, width-rightWidth-1, separator, separatorWidth), separator)
-	line, ok := composeStatusLineText(left, right, width)
-	if ok {
-		return line
-	}
-	return ansi.Cut(line, 0, width)
+	fallback := dropStatusSegments(candidates[len(candidates)-1], width-rightWidth-1, separator, separatorWidth)
+	line, _ := composeStatusLine(fallback, separator, separatorWidth, right, rightWidth, width)
+	return line
 }
 
 func (m *Model) statusLineWorktreePart() string {
@@ -1640,7 +1617,12 @@ func statusSegmentVariants(segments []statusSegment) [][]statusSegment {
 		if dropIdx == -1 {
 			break
 		}
-		compact = append(compact[:dropIdx], compact[dropIdx+1:]...)
+		if compact[dropIdx].compact != "" {
+			segment := compact[dropIdx]
+			compact[dropIdx] = newStatusSegment(segment.compact, segment.priority, false)
+		} else {
+			compact = append(compact[:dropIdx], compact[dropIdx+1:]...)
+		}
 		variants = append(variants, append([]statusSegment(nil), compact...))
 	}
 	return variants
@@ -1696,28 +1678,6 @@ func composeStatusLine(segments []statusSegment, sep string, sepWidth int, right
 		return "", false
 	}
 	return joinStatusSegments(segments, sep) + strings.Repeat(" ", spaces) + right, true
-}
-
-func composeStatusLineText(left, right string, width int) (string, bool) {
-	leftWidth := lipgloss.Width(left)
-	rightWidth := lipgloss.Width(right)
-	if right == "" {
-		if leftWidth <= width {
-			return left, true
-		}
-		return "", false
-	}
-	if rightWidth > width {
-		return "", false
-	}
-	if left == "" {
-		return strings.Repeat(" ", width-rightWidth) + right, true
-	}
-	spaces := width - leftWidth - rightWidth
-	if spaces < 1 {
-		return "", false
-	}
-	return left + strings.Repeat(" ", spaces) + right, true
 }
 
 func dropStatusSegments(segments []statusSegment, maxWidth int, sep string, sepWidth int) []statusSegment {
@@ -1977,14 +1937,12 @@ func isAllDigits(s string) bool {
 }
 
 func visibleHistoryMessages(messages []session.Message) []session.Message {
-	visible := make([]session.Message, 0, len(messages))
 	for i := range messages {
 		if messages[i].IsHiddenHarnessPrompt() {
-			continue
+			return slices.DeleteFunc(slices.Clone(messages), func(msg session.Message) bool { return msg.IsHiddenHarnessPrompt() })
 		}
-		visible = append(visible, messages[i])
 	}
-	return visible
+	return messages
 }
 
 func visibleDirectShellMessages(messages []session.Message) []session.Message {
@@ -2010,50 +1968,46 @@ func visibleDirectShellMessages(messages []session.Message) []session.Message {
 }
 
 func (m *Model) renderHistory() string {
+	messages, offset := m.historyWindow()
+	return m.renderHistoryWindow(messages, offset, 0)
+}
+
+func (m *Model) historyWindow() ([]session.Message, int) {
+	messages := visibleHistoryMessages(m.messages)
+	offset := 0
+	if !m.altScreen && m.scrollOffset > 0 && len(messages) > 0 {
+		// Inline scroll slices the message window; alt screen scrolls by line.
+		messages = messages[:max(1, len(messages)-m.scrollOffset)]
+		offset = m.scrollOffset
+	}
+	// The last turn is already visible in completedStream.
+	if m.altScreen && m.viewCache.completedStream != "" {
+		for len(messages) > 0 {
+			role := messages[len(messages)-1].Role
+			if role != core.RoleAssistant && role != core.RoleTool {
+				break
+			}
+			messages = messages[:len(messages)-1]
+		}
+	}
+	return reasoningDisplayMessages(visibleDirectShellMessages(messages)), offset
+}
+
+func (m *Model) renderHistoryWindow(messages []session.Message, scrollOffset int, signature uint64) string {
 	if len(m.messages) == 0 {
 		if m.branchContextInFlight() {
 			return ""
 		}
 		return render.RenderEmptyHistory(m.styles.Theme())
 	}
-
-	var mode render.RenderMode
+	mode := render.RenderModeInline
 	if m.altScreen {
 		mode = render.RenderModeAltScreen
-	} else {
-		mode = render.RenderModeInline
 	}
-
-	// Prepare messages to render
-	// In alt-screen mode, viewport handles scrolling via YOffset, so render all messages
-	// In inline mode, use message-based scrollOffset to slice visible messages
-	messages := visibleHistoryMessages(m.messages)
-	scrollOffset := 0
-	if !m.altScreen && m.scrollOffset > 0 {
-		// Inline mode: pre-slice messages based on scroll offset
-		endIdx := len(messages) - m.scrollOffset
-		if endIdx < 1 {
-			endIdx = 1
-		}
-		messages = messages[:endIdx]
-		scrollOffset = m.scrollOffset
-	}
-
-	// In alt screen mode, skip all messages from the last turn if completedStream is showing it.
-	// completedStream contains everything from the tracker (all turns since the last user message).
-	if m.altScreen && m.viewCache.completedStream != "" && len(messages) > 0 {
-		i := len(messages) - 1
-		// Skip all assistant and tool messages at the end of the list
-		for i >= 0 && (messages[i].Role == core.RoleAssistant || messages[i].Role == core.RoleTool) {
-			i--
-		}
-		// Include up to the last user message
-		messages = messages[:i+1]
-	}
-	messages = reasoningDisplayMessages(visibleDirectShellMessages(messages))
 
 	state := render.RenderState{
-		Messages: messages,
+		Messages:         messages,
+		HistorySignature: signature,
 		Viewport: render.ViewportState{
 			Height:       m.viewportRows,
 			ScrollOffset: scrollOffset,

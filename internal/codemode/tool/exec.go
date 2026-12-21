@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/term-llm/term-llm/internal/codemode"
+	"github.com/term-llm/term-llm/internal/formatutil"
 	"github.com/term-llm/term-llm/internal/llm/core"
 )
 
@@ -45,6 +46,7 @@ Limits: 64 bridge requests/cell; 2s active JS excluding waits; await sleep(ms), 
 		Schema: map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
+				"label":             map[string]interface{}{"type": "string", "maxLength": formatutil.MaxDisplayLabelRunes, "description": "Optional user-visible description of the work. One line, at most 76 characters, no @. Invalid labels are ignored."},
 				"code":              map[string]interface{}{"type": "string", "description": "Async function body; use dynamic import('skill:activated-name')"},
 				"max_wait":          map[string]interface{}{"type": "integer", "minimum": 0, "maximum": 600, "description": "Wait budget in seconds; default 60; 0 polls without waiting"},
 				"max_output_tokens": map[string]interface{}{"type": "integer", "minimum": 1, "maximum": codemode.MaxOutputTokens, "description": "Visible text budget for this observation; default 10000"},
@@ -61,9 +63,10 @@ func (t *ExecTool) Execute(ctx context.Context, args json.RawMessage) (core.Tool
 		return core.ToolOutput{}, err
 	}
 	var input struct {
-		Code            string `json:"code"`
-		MaxWait         *int   `json:"max_wait"`
-		MaxOutputTokens int    `json:"max_output_tokens"`
+		Code            string          `json:"code"`
+		Label           json.RawMessage `json:"label"`
+		MaxWait         *int            `json:"max_wait"`
+		MaxOutputTokens int             `json:"max_output_tokens"`
 	}
 	if err := json.Unmarshal(args, &input); err != nil {
 		return core.ToolOutput{}, fmt.Errorf("%s arguments: %w", ExecName, err)
@@ -76,14 +79,32 @@ func (t *ExecTool) Execute(ctx context.Context, args json.RawMessage) (core.Tool
 	if err != nil {
 		return core.ToolOutput{}, err
 	}
-	result, err := controller.ExecCodeMode(ctx, input.Code, yield, outputTokens)
+	result, err := controller.ExecCodeMode(ctx, input.Code, scriptLabel(input.Label), yield, outputTokens)
 	if err != nil {
 		return core.ToolOutput{}, fmt.Errorf("%s: %w", ExecName, err)
 	}
 	return renderControl(ctx, result), nil
 }
 
-func (t *ExecTool) Preview(json.RawMessage) string { return "fresh async JavaScript cell" }
+func (t *ExecTool) Preview(args json.RawMessage) string {
+	var input struct {
+		Label json.RawMessage `json:"label"`
+	}
+	if json.Unmarshal(args, &input) == nil {
+		if label := scriptLabel(input.Label); label != "" {
+			return label
+		}
+	}
+	return "fresh async JavaScript cell"
+}
+
+func scriptLabel(raw json.RawMessage) string {
+	var label string
+	if json.Unmarshal(raw, &label) != nil {
+		return ""
+	}
+	return formatutil.SingleLineDisplayLabel(label)
+}
 
 // WaitTool observes more output or the terminal state of an existing cell.
 type WaitTool struct{}
@@ -100,7 +121,7 @@ cell_id is the ID from the spawn_script receipt. Up to eight recent terminal rec
 		Schema: map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
-				"cell_id":           map[string]interface{}{"type": "string", "description": "cell_id from a spawn_script receipt"},
+				"cell_id":           map[string]interface{}{"type": "string", "description": "cell_id from a spawn_script receipt, for example s3k9x"},
 				"max_wait":          map[string]interface{}{"type": "integer", "minimum": 0, "maximum": 600, "description": "Wait budget in seconds; default 60; 0 polls without waiting"},
 				"max_output_tokens": map[string]interface{}{"type": "integer", "minimum": 1, "maximum": codemode.MaxOutputTokens, "description": "Visible text budget for this observation; default 10000"},
 			},
@@ -156,7 +177,7 @@ Returns the terminal status and any output not yet observed, capped like an obse
 		Schema: map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
-				"cell_id": map[string]interface{}{"type": "string", "description": "cell_id from a spawn_script receipt"},
+				"cell_id": map[string]interface{}{"type": "string", "description": "cell_id from a spawn_script receipt, for example s3k9x"},
 			},
 			"required":             []string{"cell_id"},
 			"additionalProperties": false,

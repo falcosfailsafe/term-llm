@@ -232,7 +232,7 @@ func (s *serveServer) addSessionStateRuntime(state *webSessionStateData, session
 			if s.approvalDefault != tools.ModeYolo {
 				state.response["approval_policy"] = runtimeApprovalPolicy(rt)
 			}
-			s.addSessionStateRuntimePrompts(state.response, rt)
+			s.addSessionStateRuntimePrompts(state.response, rt, sessionID)
 			s.addSessionStateRuntimeSteering(state, rt)
 			s.addSessionStateRuntimeProvider(state, rt)
 			state.runtimeDefaultModel = strings.TrimSpace(rt.defaultModel)
@@ -249,12 +249,12 @@ func (s *serveServer) addSessionStateRuntime(state *webSessionStateData, session
 	}
 }
 
-func (s *serveServer) addSessionStateRuntimePrompts(resp map[string]any, rt *serveRuntime) {
+func (s *serveServer) addSessionStateRuntimePrompts(resp map[string]any, rt *serveRuntime, sessionID string) {
 	if prompts := rt.pendingAskUserPrompts(); len(prompts) > 0 {
 		resp["pending_ask_users"] = prompts
 		resp["pending_ask_user"] = prompts[0]
 	}
-	if approvals := rt.pendingApprovalPrompts(); len(approvals) > 0 {
+	if approvals := rt.sessionApprovalPrompts(sessionID); len(approvals) > 0 {
 		resp["pending_approvals"] = approvals
 		resp["pending_approval"] = approvals[0]
 	}

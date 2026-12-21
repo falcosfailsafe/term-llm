@@ -1,6 +1,11 @@
-import { describe, expect, it } from 'vitest';
-import { codeModeDisplayTool } from './code-mode';
-import type { ToolCall } from './types';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  codeModeDisplayTool,
+  createScriptIndex,
+  readCodeModeReceipt,
+  scriptTitle,
+} from './code-mode';
+import type { Message, ToolCall } from './types';
 
 describe('code-mode visible result', () => {
   const output = [{ kind: 'text', value: 'selected result' }];
@@ -100,9 +105,9 @@ describe('code-mode visible result', () => {
     },
   );
   it.each([
-    ['running', 'Script is still running.'],
-    ['yielded', 'Script is still running.'],
-    ['cancelling', 'Script cancellation is pending.'],
+    ['running', 'Running when observed.'],
+    ['yielded', 'Running when observed.'],
+    ['cancelling', 'Cancellation pending when observed.'],
     ['cancelled', 'Script was cancelled.'],
   ])('keeps the %s lifecycle status visible without machine JSON', (status, text) => {
     const raw = JSON.stringify({ ...envelope, tool_call_id: 'observation', status });
@@ -114,6 +119,24 @@ describe('code-mode visible result', () => {
     });
     expect(display.contentParts?.at(-1)).toEqual({ type: 'text', text });
     expect(display.result).toBeUndefined();
+  });
+  it.each([
+    ['exec', 'running', 'Running when observed.'],
+    ['wait', 'yielded', 'Running when observed.'],
+    ['cancel', 'cancelling', 'Cancellation pending when observed.'],
+  ])('shows legacy %s receipts as historical and strips machine JSON', (name, status, notice) => {
+    const raw = JSON.stringify({
+      ...envelope,
+      tool_call_id: 'observation',
+      status,
+      label: 'Ignored',
+    });
+    expect(
+      codeModeDisplayTool({ id: 'observation', name, status: 'done', result: raw }).contentParts,
+    ).toEqual([
+      { type: 'text', text: 'selected result' },
+      { type: 'text', text: notice },
+    ]);
   });
   it('keeps output-limit notices visible', () => {
     const raw = JSON.stringify({
@@ -138,4 +161,48 @@ describe('code-mode visible result', () => {
     expect(codeModeDisplayTool(tool)).toBe(tool);
     expect(codeModeDisplayTool({ ...tool, name: 'read_file' }).result).toBe(result);
   });
+});
+
+it('parses immutable receipts and arguments once, and reuses unaffected script rows', () => {
+  const spawn: ToolCall = {
+    id: 'spawn',
+    name: 'spawn_script',
+    status: 'done',
+    arguments: JSON.stringify({ code: 'text(42)' }),
+    result: JSON.stringify({ cell_id: 's0001', tool_call_id: 'spawn', state_committed: true }),
+  };
+  const wait: ToolCall = {
+    id: 'wait',
+    name: 'wait_script',
+    status: 'running',
+    arguments: JSON.stringify({ cell_id: 's0001' }),
+  };
+  const group = (tool: ToolCall): Message => ({
+    id: tool.id,
+    role: 'tool-group',
+    content: '',
+    created: 1,
+    tools: [tool],
+  });
+  const spawnRow = group(spawn);
+  const waitRow = group(wait);
+  const index = createScriptIndex();
+  const parse = vi.spyOn(JSON, 'parse');
+  try {
+    const first = index([spawnRow, waitRow]);
+    expect(first.get(waitRow.tools!)?.get(wait)?.pendingCellId).toBeUndefined();
+    expect(scriptTitle(spawn, '', readCodeModeReceipt(spawn)?.envelope).preview).toBe('text(42)');
+    const next = index([spawnRow, group({ ...wait })]);
+    expect(next.get(spawnRow.tools!)).toBe(first.get(spawnRow.tools!));
+    expect(parse.mock.calls.filter(([raw]) => raw === spawn.arguments)).toHaveLength(1);
+    expect(parse.mock.calls.filter(([raw]) => raw === spawn.result)).toHaveLength(1);
+
+    const changedSpawn = group({ ...spawn, arguments: JSON.stringify({ label: 'Earlier label' }) });
+    const withLabel = index([changedSpawn, waitRow]);
+    expect(withLabel.get(waitRow.tools!)?.get(wait)?.label).toBe('Earlier label');
+    const withoutEarlierRow = index([waitRow]);
+    expect(withoutEarlierRow.get(waitRow.tools!)?.get(wait)?.pendingCellId).toBe('s0001');
+  } finally {
+    parse.mockRestore();
+  }
 });

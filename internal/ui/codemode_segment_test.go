@@ -22,7 +22,7 @@ func scriptTestResult(status string) *core.ToolResult {
 
 func renderScriptTest(t *testing.T, tc *core.ToolCall, result *core.ToolResult, width int, expanded bool, status ToolStatus) string {
 	t.Helper()
-	rendered, ok := RenderCodeModeToolCall(tc, result, width, expanded, status)
+	rendered, ok := RenderCodeModeToolCall(tc, result, width, expanded, status, CodeModeRenderOptions{})
 	if !ok {
 		t.Fatal("script call not handled")
 	}
@@ -51,10 +51,10 @@ func TestCodeModeReceiptNameAndContentGate(t *testing.T) {
 			t.Fatalf("valid %s receipt not parsed", name)
 		}
 	}
-	if _, ok := RenderCodeModeToolCall(nil, nil, 80, false, ToolPending); ok {
+	if _, ok := RenderCodeModeToolCall(nil, nil, 80, false, ToolPending, CodeModeRenderOptions{}); ok {
 		t.Fatal("nil call handled")
 	}
-	if _, ok := RenderCodeModeToolCall(scriptTestCall("shell", "", ""), nil, 80, false, ToolPending); ok {
+	if _, ok := RenderCodeModeToolCall(scriptTestCall("shell", "", ""), nil, 80, false, ToolPending, CodeModeRenderOptions{}); ok {
 		t.Fatal("non-family call handled")
 	}
 }
@@ -64,9 +64,9 @@ func TestCodeModeReceiptObservedStatus(t *testing.T) {
 	for _, tc := range []struct {
 		status, want, circle string
 	}{
-		{"yielded", "running (observed)", WorkingCircle()},
-		{"running", "running (observed)", WorkingCircle()},
-		{"cancelling", "cancelling (observed)", WorkingCircle()},
+		{"yielded", "running at 15s", codeModeObservedIndicator},
+		{"running", "running at 15s", codeModeObservedIndicator},
+		{"cancelling", "cancelling at 15s", codeModeObservedIndicator},
 		{"completed", "completed", SuccessCircle()},
 		{"cancelled", "cancelled", codeModeStoppedIndicator},
 		{"failed", "failed", ErrorCircle()},
@@ -78,12 +78,12 @@ func TestCodeModeReceiptObservedStatus(t *testing.T) {
 	} {
 		t.Run(tc.status, func(t *testing.T) {
 			result := scriptTestResult(tc.status)
-			got, _ := RenderCodeModeToolCall(call, result, 160, false, ToolSuccess)
+			got, _ := RenderCodeModeToolCall(call, result, 160, false, ToolSuccess, CodeModeRenderOptions{})
 			if !strings.HasPrefix(got, tc.circle) {
 				t.Errorf("wrong indicator for %s: %q", tc.status, got)
 			}
 			plain := StripANSI(got)
-			if !strings.Contains(plain, tc.want) || !strings.Contains(plain, "observed at 15s") {
+			if !strings.Contains(plain, tc.want) || !strings.HasSuffix(strings.SplitN(plain, "\n", 2)[0], "15s") {
 				t.Errorf("missing observed state/age: %s", plain)
 			}
 			if strings.Contains(plain, "waited") || strings.Contains(plain, "60s") || strings.Contains(plain, "0 output parts") || strings.Contains(plain, "0 calls") {
@@ -99,7 +99,7 @@ func TestCodeModeReceiptObservedStatus(t *testing.T) {
 		})
 	}
 	short := renderScriptTest(t, call, scriptTestResult("yielded"), 40, false, ToolSuccess)
-	if !strings.Contains(short, "running (observed)") {
+	if !strings.Contains(short, "running at 15s") {
 		t.Fatalf("lifecycle hidden by opaque ID: %q", short)
 	}
 }
@@ -114,13 +114,13 @@ func TestCodeModeReceiptOutputOrderAndEnvelopeExclusion(t *testing.T) {
 		{Type: core.ToolContentPartText, Text: "\n" + content},
 	}
 	r := ParseCodeModeReceipt("spawn_script", content, parts)
-	if r == nil || r.OutputCount != 4 || r.ImageCount != 1 {
+	if r == nil || r.OutputCount != 4 {
 		t.Fatalf("wrong projection: %+v", r)
 	}
 	if strings.Count(r.Output, content) != 1 || strings.Contains(fmt.Sprintf("%+v", r), "DO_NOT_RETAIN_IMAGE_BYTES") {
 		t.Fatalf("earlier emitted JSON lost or media retained: %+v", r)
 	}
-	if a, b, c := strings.Index(r.Output, "first"), strings.Index(r.Output, "[inline image"), strings.Index(r.Output, "last"); !(a < b && b < c) {
+	if a, b, c := strings.Index(r.Output, "first"), strings.Index(r.Output, "[inline image — Ctrl+O to inspect]"), strings.Index(r.Output, "last"); !(0 <= a && a < b && b < c) {
 		t.Fatalf("output order lost: %q", r.Output)
 	}
 	result := &core.ToolResult{Content: content, ContentParts: parts}
@@ -182,14 +182,14 @@ func TestCodeModeWarningsAndCompactProjection(t *testing.T) {
 			t.Fatalf("bad compact receipt: %+v", r)
 		}
 		result := &core.ToolResult{Content: content}
-		got, _ := RenderCodeModeToolCall(scriptTestCall("wait_script", "", "c"), result, 100, false, ToolSuccess)
+		got, _ := RenderCodeModeToolCall(scriptTestCall("wait_script", "", "c"), result, 100, false, ToolSuccess, CodeModeRenderOptions{})
 		if strings.HasPrefix(got, SuccessCircle()) || !strings.Contains(StripANSI(got), "uncertain external effects") {
 			t.Fatalf("uncertain effects hidden or green: %q", got)
 		}
 	}
 	content := `{"cell_id":"c","status":"failed","error":"boom","error_code":"engine_closed","error_truncated":true,"output_truncated":true,"output_omitted_bytes":42,"output_omitted_images":2,"has_more_output":true,"calls":[{"status":"failed","isError":true}]}`
 	result := &core.ToolResult{Content: content}
-	got := renderScriptTest(t, scriptTestCall("wait_script", "", "c"), result, 160, true, ToolSuccess)
+	got := renderScriptTest(t, scriptTestCall("wait_script", "", "c"), result, 200, true, ToolSuccess)
 	for _, want := range []string{"error_code: engine_closed", "boom", "error truncated by engine", "42 bytes / 2 images", "more output available", "1 call", "1 failed call"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q: %s", want, got)

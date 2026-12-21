@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ActivitySnapshot } from '../api/endpoints';
 import { StoreContext } from '../app/context';
 import { AppStore } from '../stores/app-store';
-import { testConfig, testSession } from '../stores/store-test-fixtures';
+import { deferred, testConfig, testSession } from '../stores/store-test-fixtures';
 import { activityCell, activityChild, activitySnapshot } from '../test/activity-fixtures';
 import { ActivityGlyph, ActivityMeter } from './ActivityMeter';
 import { ActivitySheet } from './ActivitySheet';
@@ -65,14 +65,17 @@ describe('native ActivityMeter', () => {
     expect(trigger).toHaveAccessibleName('Activity: idle');
   });
 
-  it('counts and shows only agents and jobs without fetching script controls', async () => {
+  it('keeps the trigger count scoped to agents and jobs but shows script controls in the sheet', async () => {
     setup();
-    const scripts = vi.spyOn(store.endpoints, 'scriptCells');
+    const cells = [
+      activityCell({ cell_id: 's3k9x', label: 'Check transfer' }),
+      activityCell({ cell_id: 's0002', live: false, status: 'completed' }),
+    ];
+    const scripts = vi
+      .spyOn(store.endpoints, 'scriptCells')
+      .mockResolvedValue({ cells, pending_approvals: [] });
     store.childSessionStore.activity.value = activitySnapshot({
-      cells: [
-        activityCell(),
-        activityCell({ cell_id: 'cm_done', live: false, status: 'completed' }),
-      ],
+      cells,
       jobs: [{ job_id: 'job', run_id: 'run', title: 'Report', status: 'running' }],
     });
     mount(<ActivityMeter />);
@@ -82,12 +85,12 @@ describe('native ActivityMeter', () => {
     const jobs = within(dialog).getByRole('region', { name: 'Jobs' });
     expect(within(agents).getByRole('heading')).toHaveTextContent(/^Subagents, 1 active$/);
     expect(within(jobs).getByRole('heading')).toHaveTextContent(/^Jobs, 1 active$/);
-    expect(within(dialog).queryByRole('region', { name: 'Scripts' })).toBeNull();
-    expect(dialog).not.toHaveTextContent('cm_script');
-    expect(dialog).not.toHaveTextContent('cm_done');
+    const panel = within(dialog).getByRole('region', { name: 'Scripts' });
+    expect(within(panel).getByRole('heading', { name: 'Check transfer' })).toBeVisible();
+    expect(within(panel).getByRole('heading', { name: 's0002' })).toBeVisible();
     expect(dialog).not.toHaveTextContent('Usage & timing');
     expect(dialog).not.toHaveTextContent('Tokens include');
-    expect(scripts).not.toHaveBeenCalled();
+    expect(scripts).toHaveBeenCalledWith('parent');
   });
 
   it('keeps bounded-history chats idle with a coverage caveat', async () => {
@@ -177,6 +180,33 @@ describe('native ActivityMeter', () => {
 });
 
 describe('native ActivitySheet', () => {
+  it('lists live scripts after the spawn response ends without an empty-state notice', async () => {
+    setup();
+    store.sessions.value = [
+      testSession({ id: 'parent', activeResponseId: null, lastResponseId: 'finished' }),
+    ];
+    store.activeSessionId.value = 'parent';
+    store.draftActive.value = false;
+    const cell = activityCell({ cell_id: 's3k9x', label: 'Check transfer' });
+    store.childSessionStore.activity.value = activitySnapshot({
+      agents: [],
+      jobs: [],
+      cells: [cell],
+    });
+    const request = deferred<{ cells: (typeof cell)[]; pending_approvals: [] }>();
+    vi.spyOn(store.endpoints, 'scriptCells').mockReturnValue(request.promise);
+    mount(<ActivitySheet onClose={vi.fn()} />);
+    const dialog = screen.getByRole('dialog', { name: 'Activity' });
+    expect(within(dialog).getByRole('heading', { name: 'Check transfer' })).toBeVisible();
+    expect(
+      within(dialog).getByRole('button', { name: 'Cancel script Check transfer (s3k9x)' }),
+    ).toBeEnabled();
+    expect(dialog).not.toHaveTextContent('No related activity');
+    await act(async () => request.resolve({ cells: [cell], pending_approvals: [] }));
+    expect(within(dialog).getByRole('heading', { name: 'Check transfer' })).toBeVisible();
+    expect(dialog).not.toHaveTextContent('No related activity');
+  });
+
   it('shows all active and finished rows, actual models, accessible states and unavailable coverage', () => {
     setup();
     store.childSessionStore.activity.value = activitySnapshot({

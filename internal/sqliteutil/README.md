@@ -145,3 +145,8 @@ Unknown unversioned schemas fail closed with a structural description and recove
   so they cannot be exposed or used as static secrets on downgrade. The v13 binary
   rejects v14 for read-write use. Stop older writers before upgrading and restore
   a protected v13 backup to downgrade.
+
+- Session v82 adds `session_code_cells` to reserve issued script cell IDs per
+  session. It does not backfill legacy IDs or retain cells. The v81 binary
+  rejects v82 for writes; stop older writers before upgrading and restore a
+  backup to downgrade.

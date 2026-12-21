@@ -208,6 +208,7 @@ func (s *SQLiteStore) setCurrentColumns() {
 	s.hasAuthors = true
 	s.hasSessionBranches = true
 	s.hasAgentHandles = true
+	s.hasCodeCellIDs = true
 	s.hasProjectID = true
 	s.hasProjectsTable = true
 	s.hasProjectSortOrder = true

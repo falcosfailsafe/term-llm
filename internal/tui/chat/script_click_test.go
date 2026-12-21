@@ -243,7 +243,7 @@ func TestCtrlEClearsScriptOverridesAndUsesGlobalFallback(t *testing.T) {
 	}
 	_ = m.View()
 	rendered = ui.StripANSI(m.viewCache.completedStream)
-	if strings.Contains(rendered, "alpha-source") || strings.Contains(rendered, "Observed output") {
+	if strings.Contains(rendered, "JavaScript source") || strings.Contains(rendered, "alpha observed output") {
 		t.Fatalf("second ctrl+e retained expanded bodies: %q", rendered)
 	}
 }
@@ -265,7 +265,7 @@ func TestMouseScriptHeaderIgnoresBodyColumnsAndBlockedFrames(t *testing.T) {
 	}
 	bodyLine := -1
 	for y, line := range strings.Split(ui.StripANSI(m.View().Content), "\n") {
-		if strings.Contains(line, "alpha-source") {
+		if strings.Contains(line, "alpha observed output") {
 			bodyLine = m.viewport.YOffset() + y
 			break
 		}

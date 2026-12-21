@@ -59,6 +59,8 @@ func (m *Model) dispatchTerminalUpdate(message tea.Msg, cmds *[]tea.Cmd) (tea.Mo
 			*cmds = append(*cmds, m.passiveCommand(cmd))
 		}
 
+	case scriptCellsTickMsg:
+		return m, m.handleScriptCellsTick(msg), true
 	case tickMsg:
 		if m.streaming || m.directShellRun != nil {
 			*cmds = append(*cmds, m.tickEvery())

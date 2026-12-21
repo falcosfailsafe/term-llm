@@ -478,6 +478,7 @@ type Model struct {
 	mainRunLastSeq        uint64
 	mainRunViewComplete   bool
 	backgroundRunCount    int
+	scriptStatus          ui.ScriptCellsStatus
 
 	// In-process session switching (nil switcher falls back to quit+relaunch).
 	sessionSwitcher      SessionSwitcher
@@ -1200,6 +1201,7 @@ func NewWithFastProviderAndApproval(cfg *config.Config, provider core.Provider, 
 		selectedSteering:         -1,
 	}
 	model.agentMentionEngine.Store(engine)
+	model.seedScriptLabels()
 	model.noteTranscriptRev(context.Background())
 	if internalreasoning.RawDisplayBlocked(reasoningCfg) {
 		model.SetFooterWarning("Raw reasoning display is disabled. Set reasoning.raw=true or TERM_LLM_SHOW_RAW_REASONING=1 to allow it.")
@@ -1515,16 +1517,6 @@ func (m *Model) resetViewportHorizontalOffset() {
 	if m.viewport.XOffset() != 0 {
 		m.viewport.SetXOffset(0)
 	}
-}
-
-func (m *Model) resetTracker() {
-	m.tracker = ui.NewToolTracker()
-	m.tracker.TextMode = m.textMode
-	m.tracker.SetExpanded(m.toolsExpanded)
-	m.tracker.SetExpandHintShown(m.toolExpandHintShown)
-	m.streamView.InvalidateCompleted()
-	m.viewCache.lastTrackerVersion = 0
-	m.viewCache.lastWavePos = 0
 }
 
 // resetRetainedStreamTracker clears the tracker that is intentionally kept
@@ -1911,7 +1903,7 @@ func (m *Model) Init() tea.Cmd {
 	// Update textarea height for any initial text
 	m.updateTextareaHeight()
 
-	baseCmds := []tea.Cmd{m.passiveCommand(textarea.Blink), m.passiveCommand(m.spinner.Tick), tea.RequestBackgroundColor}
+	baseCmds := []tea.Cmd{m.passiveCommand(textarea.Blink), m.passiveCommand(m.spinner.Tick), tea.RequestBackgroundColor, func() tea.Msg { return scriptCellsStartMsg{} }}
 	if m.reloadContinuation != nil {
 		baseCmds = append(baseCmds, func() tea.Msg { return ReloadResumeMsg{} })
 	}
@@ -2171,7 +2163,7 @@ func (m *Model) shouldIgnoreStreamEvent(msg streamEventMsg) bool {
 func isParentChatMessage(msg tea.Msg) bool {
 	switch msg.(type) {
 	case streamEventMsg,
-		tickMsg,
+		tickMsg, scriptCellsTickMsg, scriptCellsStartMsg,
 		streamRenderTickMsg,
 		ui.SmoothTickMsg,
 		ui.WaveTickMsg,
@@ -2265,9 +2257,10 @@ func (m *Model) flushBeforeExternalUI(done chan<- struct{}) (tea.Model, tea.Cmd)
 // Update handles messages
 func (m *Model) Update(msg tea.Msg) (model tea.Model, cmd tea.Cmd) {
 	attentionCmd := m.updateAttention(msg)
+	scriptSession, scriptEngine := m.SessionID(), m.engine
 	defer func() {
 		m.dropHiddenAttention()
-		cmd = tea.Batch(cmd, attentionCmd)
+		cmd = tea.Batch(cmd, attentionCmd, m.syncScriptStatus(model, msg, scriptSession, scriptEngine))
 	}()
 	if bg, ok := msg.(tea.BackgroundColorMsg); ok {
 		m.lightTerminal = !bg.IsDark()

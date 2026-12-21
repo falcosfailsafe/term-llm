@@ -150,7 +150,7 @@ func TestCodeModeIdleApprovalsParkPermitsAndReconnect(t *testing.T) {
 	rt := runtimes[0]
 	p := waitScriptPrompt(t, rt)
 	var rebound map[string]any
-	rt.rebindCellApprovals(func(event string, data map[string]any) error { rebound = data; return nil })
+	rt.rebindCellApprovals(p.SessionID, func(event string, data map[string]any) error { rebound = data; return nil })
 	if rebound["approval_id"] != p.ApprovalID || rebound["cell_id"] != p.CellID {
 		t.Fatalf("rebind changed identity: %+v", rebound)
 	}
@@ -172,7 +172,7 @@ func TestCodeModeIdleApprovalsParkPermitsAndReconnect(t *testing.T) {
 	if once < 0 {
 		t.Fatal("missing once option")
 	}
-	if err := rt.submitApproval(p.ApprovalID, once, false, false); err != nil {
+	if err := rt.submitApproval(ids[0], p.ApprovalID, once, false, false); err != nil {
 		t.Fatal(err)
 	}
 	result, err := waitScriptTerminal(t.Context(), rt, ids[0], p.CellID)
@@ -291,5 +291,49 @@ func TestCodeModeParallelApprovalWaitersDoNotStarveOtherSessions(t *testing.T) {
 	result, err := free.engine.ExecCodeMode(core.ContextWithSessionID(context.Background(), "unrelated-approved"), `text(await tools.read_file({path:'file'}))`, 2*time.Second, 0)
 	if err != nil || result.Status != "completed" {
 		t.Fatalf("prompt-mutex waiters exhausted shared permits: %+v %v", result, err)
+	}
+}
+
+func TestCodeModeCellApprovalsAreSessionScoped(t *testing.T) {
+	rt := cellTestRuntime(t, "a", t.TempDir(), true)
+	a, err := rt.engine.ExecCodeMode(core.ContextWithSessionID(t.Context(), "a"), `for (;;) await sleep(1000)`, 0, 0)
+	if err != nil || a.IsError {
+		t.Fatalf("spawn A: %+v %v", a, err)
+	}
+	mgr := newServeSessionManager(time.Hour, 5, nil)
+	defer mgr.Close()
+	putTestSession(mgr, "a", rt)
+	srv := &serveServer{sessionMgr: mgr}
+	// Only the foreign approval collides with A's actual ID. The local
+	// approval has a different cell ID and belongs in A's endpoint response.
+	foreign := newServePendingApproval("foreign", false, false, false, "")
+	foreign.SessionID, foreign.CellID = "b", a.CellID
+	local := newServePendingApproval("local", false, false, false, "")
+	local.SessionID, local.CellID = "a", "s3k9x"
+	if local.CellID == a.CellID {
+		local.CellID = "s3k9y"
+	}
+	rt.approvalMu.Lock()
+	rt.pendingApprovals = map[string]*servePendingApproval{foreign.ApprovalID: foreign, local.ApprovalID: local}
+	rt.approvalMu.Unlock()
+	w := httptest.NewRecorder()
+	srv.handleCodeCells(w, httptest.NewRequest(http.MethodGet, "/v1/sessions/a/code-cells", nil), "a", "code-cells")
+	var response struct {
+		Cells     []core.CodeModeCellSummary `json:"cells"`
+		Approvals []serveApprovalPrompt      `json:"pending_approvals"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if w.Code != http.StatusOK || len(response.Cells) != 1 || response.Cells[0].Status != "running" || len(response.Approvals) != 1 || response.Approvals[0].ApprovalID != local.ApprovalID {
+		t.Fatalf("foreign approval entered session A: %d %s", w.Code, w.Body.String())
+	}
+	if err := rt.submitApproval("a", foreign.ApprovalID, 0, true, false); err != errServeApprovalNotPending {
+		t.Fatalf("foreign submission = %v", err)
+	}
+	var rebound []any
+	rt.rebindCellApprovals("b", func(_ string, data map[string]any) error { rebound = append(rebound, data["approval_id"]); return nil })
+	if len(rebound) != 1 || rebound[0] != foreign.ApprovalID {
+		t.Fatalf("foreign rebinding: %v", rebound)
 	}
 }

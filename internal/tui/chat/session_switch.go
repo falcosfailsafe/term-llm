@@ -165,6 +165,7 @@ func (m *Model) handleSessionSwitched(msg sessionSwitchedMsg) (tea.Model, tea.Cm
 		_, footerCmd := m.showFooterError(fmt.Sprintf("Switch session: %v", err))
 		return m, tea.Batch(reattach, footerCmd)
 	}
+	m.scriptStatus.Reset()
 	next := msg.model
 	next.program = m.program
 	// Presence belongs to the terminal, not the session. Pending watermarks do

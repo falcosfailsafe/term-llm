@@ -231,7 +231,7 @@ func (s *serveServer) projectSessionChildren(ctx context.Context, parentID strin
 		item.Active = projectActiveTime(child.HasActiveTime, child.ActiveMs, child.ActiveTurns, child.TurnStartedAt, child.TurnActiveBaseMs, liveActive)
 		if s.sessionMgr != nil {
 			if runtime, ok := s.sessionMgr.Get(child.ID); ok && runtime != nil {
-				for _, prompt := range runtime.pendingApprovalPrompts() {
+				for _, prompt := range runtime.sessionApprovalPrompts(child.ID) {
 					item.Attention = true
 					item.Revision = safeChildRevision(item.Revision, prompt.CreatedAt*1000)
 				}

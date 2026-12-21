@@ -1200,11 +1200,7 @@ func (m *Model) attachMainRun(sessionID string) tea.Cmd {
 		detach()
 		m.mainRunManager.Visit(sessionID, snapshot.RunID)
 		if m.streaming {
-			if m.store != nil && m.sess != nil {
-				if loaded, compactionIdx, err := loadSessionMessagesForScrollback(context.Background(), m.store, m.sess); err == nil {
-					m.applyLoadedScrollback(loaded, compactionIdx)
-				}
-			}
+			m.loadAttachedScrollback(false)
 			generation := m.streamGeneration
 			runID := snapshot.RunID
 			subscription := m.mainRunSubscription
@@ -1243,11 +1239,7 @@ func (m *Model) attachMainRun(sessionID string) tea.Cmd {
 		if m.phase == "" {
 			m.phase = "Responding"
 		}
-		if m.store != nil && m.sess != nil {
-			if loaded, compactionIdx, err := loadSessionMessagesForScrollback(context.Background(), m.store, m.sess); err == nil {
-				m.applyLoadedScrollback(loaded, compactionIdx)
-			}
-		}
+		m.loadAttachedScrollback(presentation == nil)
 		for _, steering := range m.mainRunManager.ListSteering(sessionID) {
 			m.setPendingSteering(steering.ID, steering.DisplayText)
 		}

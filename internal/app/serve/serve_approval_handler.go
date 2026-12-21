@@ -82,7 +82,7 @@ func (s *serveServer) handleSessionApproval(w http.ResponseWriter, r *http.Reque
 		choiceIndex = *req.Choice
 	}
 	outcome := rt.approvalOutcome(approvalID, choiceIndex, req.Cancelled)
-	err := rt.submitApproval(approvalID, choiceIndex, req.Cancelled, req.ResumeAuto)
+	err := rt.submitApproval(sessionID, approvalID, choiceIndex, req.Cancelled, req.ResumeAuto)
 	if err != nil {
 		if run != nil {
 			if resolved, ok := run.resolvedInteraction("approval", approvalID); ok {

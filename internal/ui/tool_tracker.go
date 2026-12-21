@@ -97,6 +97,7 @@ func isBlankOrANSI(s string) bool {
 type ToolTracker struct {
 	Segments        []Segment
 	agentLabels     map[string]string // effective child labels from continue_agent receipts
+	scriptLabels    trackerScriptLabels
 	WavePos         int
 	WavePaused      bool
 	LastActivity    time.Time
@@ -216,15 +217,15 @@ func (t *ToolTracker) HandleToolStart(callID, toolName, toolInfo string, toolArg
 		t.expandHintShown = true
 	}
 	seg := Segment{
-		Type:            SegmentTool,
-		ToolCallID:      callID,
-		ToolName:        toolName,
-		ToolInfo:        toolInfo,
-		ToolArgs:        toolArgs,
-		ToolStatus:      ToolPending,
-		AgentTargetInfo: t.agentTargetInfo(toolName, toolArgs),
-		ToolExpandHint:  showExpandHint,
+		Type:           SegmentTool,
+		ToolCallID:     callID,
+		ToolName:       toolName,
+		ToolInfo:       toolInfo,
+		ToolArgs:       toolArgs,
+		ToolStatus:     ToolPending,
+		ToolExpandHint: showExpandHint,
 	}
+	t.setLifecycleTargetInfo(&seg)
 	if event, ok := t.pendingGuardian[callID]; ok {
 		seg.Guardian = &event
 		delete(t.pendingGuardian, callID)
@@ -239,9 +240,7 @@ func (t *ToolTracker) HandleToolEnd(callID string, success bool) {
 	t.HandleToolEndWithInfo(callID, success, "")
 }
 
-// HandleToolEndWithInfo completes a tool and backfills provider details that
-// were unavailable when the tool started (for example a native search query).
-func (t *ToolTracker) HandleToolEndWithInfo(callID string, success bool, toolInfo string) {
+func (t *ToolTracker) handleToolEndStatus(callID string, success bool, toolInfo string) {
 	t.RecordActivity()
 	if toolInfo != "" {
 		for i := range t.Segments {
@@ -1112,6 +1111,7 @@ func (t *ToolTracker) forceSetPendingTools(status ToolStatus) {
 		seg := &t.Segments[i]
 		if seg.Type == SegmentTool && seg.ToolStatus == ToolPending {
 			seg.ToolStatus = status
+			t.refreshScriptTarget(i)
 		}
 	}
 }

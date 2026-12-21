@@ -14,6 +14,7 @@ import (
 	"github.com/term-llm/term-llm/internal/llm/engine"
 	"github.com/term-llm/term-llm/internal/session/agentrundb"
 	"github.com/term-llm/term-llm/internal/session/branchtree"
+	"github.com/term-llm/term-llm/internal/session/codecelldb"
 )
 
 // GetBranchByIdempotencyKey returns an already-materialized child without
@@ -252,17 +253,18 @@ func (s *SQLiteStore) CreateBranch(ctx context.Context, sourceSessionID string, 
 }
 
 // copyBranchInheritance carries workspace grants and reserves the source's
-// issued and inherited agent handles as unbound exclusions, so copied history
-// cannot be retargeted by a new child minted in the branch.
+// agent handles and script cell IDs so copied history cannot be retargeted.
 func (s *SQLiteStore) copyBranchInheritance(ctx context.Context, q sqliteExecer, childID, sourceSessionID string) error {
 	if _, err := q.ExecContext(ctx, branchtree.CopyWorkspaceGrantsSQL, childID, sourceSessionID); err != nil {
 		return fmt.Errorf("copy branch workspace grants: %w", err)
 	}
-	if !s.hasAgentHandles {
-		return nil
+	if s.hasAgentHandles {
+		if _, err := q.ExecContext(ctx, agentrundb.InheritHandlesSQL, childID, sourceSessionID); err != nil {
+			return fmt.Errorf("reserve branch agent handles: %w", err)
+		}
 	}
-	if _, err := q.ExecContext(ctx, agentrundb.InheritHandlesSQL, childID, sourceSessionID); err != nil {
-		return fmt.Errorf("reserve branch agent handles: %w", err)
+	if s.hasCodeCellIDs {
+		return codecelldb.Inherit(ctx, q, childID, sourceSessionID)
 	}
 	return nil
 }

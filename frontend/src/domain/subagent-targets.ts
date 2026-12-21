@@ -17,8 +17,6 @@ export interface SubagentTarget {
 }
 
 const MAX_TARGETS = 8;
-export { displayLabel };
-
 const LIFECYCLE = new Set(['spawn_agent', 'wait_agent', 'continue_agent', 'cancel_agent']);
 const HANDLE = /^a[0-9abcdefghjkmnpqrstvwxyz]{4}$/;
 

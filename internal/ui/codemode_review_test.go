@@ -43,12 +43,12 @@ func TestCodeModeDisclosureSurvivesLongHeaders(t *testing.T) {
 
 func TestCodeModeCancellationIsDistinctFromPending(t *testing.T) {
 	result := &core.ToolResult{Content: `{"cell_id":"c","status":"cancelled","error_code":"cancelled","error":"context canceled"}`, IsError: true}
-	got, _ := RenderCodeModeToolCall(scriptTestCall(tools.CodeCancelToolName, "", "c"), result, 100, false, ToolError)
+	got, _ := RenderCodeModeToolCall(scriptTestCall(tools.CodeCancelToolName, "", "c"), result, 100, false, ToolError, CodeModeRenderOptions{})
 	if !strings.HasPrefix(got, codeModeStoppedIndicator) || strings.HasPrefix(got, PendingCircle()) || strings.HasPrefix(got, ErrorCircle()) {
 		t.Fatalf("normal cancellation looks pending or failed: %q", got)
 	}
 	result.Content = `{"cell_id":"c","status":"cancelled","outcome_unknown":true}`
-	got, _ = RenderCodeModeToolCall(scriptTestCall(tools.CodeCancelToolName, "", "c"), result, 100, false, ToolError)
+	got, _ = RenderCodeModeToolCall(scriptTestCall(tools.CodeCancelToolName, "", "c"), result, 100, false, ToolError, CodeModeRenderOptions{})
 	if !strings.HasPrefix(got, ErrorCircle()) || !strings.Contains(StripANSI(got), "uncertain external effects") {
 		t.Fatalf("cancellation concealed uncertain effects: %q", got)
 	}
@@ -61,7 +61,7 @@ func TestCodeModeSummaryHasNoEmptySeparators(t *testing.T) {
 		`{"cell_id":"c","status":"failed","error":"boom","outcome_unknown":true}`,
 	} {
 		for _, expanded := range []bool{false, true} {
-			got := renderScriptTest(t, scriptTestCall(tools.CodeExecToolName, " \n", ""), &core.ToolResult{Content: envelope}, 120, expanded, ToolSuccess)
+			got := renderScriptTest(t, scriptTestCall(tools.CodeExecToolName, " \n", ""), &core.ToolResult{Content: envelope}, 180, expanded, ToolSuccess)
 			if strings.Contains(got, " ·  · ") || strings.Contains(got, "Error:  · ") {
 				t.Fatalf("empty summary fragment: %s", got)
 			}
@@ -118,10 +118,10 @@ func TestCodeModeInFlightCallsAreNotUncertainEffects(t *testing.T) {
 			"calls": []map[string]string{{"status": "executing", "outcome": "outcome_unknown"}},
 		})
 		result := &core.ToolResult{Content: string(content)}
-		got, _ := RenderCodeModeToolCall(call, result, 120, false, ToolSuccess)
+		got, _ := RenderCodeModeToolCall(call, result, 120, false, ToolSuccess, CodeModeRenderOptions{})
 		live := status == "running" || status == "yielded" || status == "cancelling"
 		if live {
-			if strings.HasPrefix(got, ErrorCircle()) || strings.Contains(got, "uncertain external effects") || !strings.Contains(StripANSI(got), "1 call in flight") {
+			if strings.HasPrefix(got, ErrorCircle()) || strings.Contains(got, "uncertain external effects") || !strings.Contains(StripANSI(got), "1 running") {
 				t.Errorf("ordinary %s child activity marked uncertain: %q", status, got)
 			}
 		} else if !strings.HasPrefix(got, ErrorCircle()) || !strings.Contains(StripANSI(got), "uncertain external effects") {
@@ -130,7 +130,7 @@ func TestCodeModeInFlightCallsAreNotUncertainEffects(t *testing.T) {
 	}
 	for _, suffix := range []string{`,"outcome_unknown":true`, `,"unsettled_call_count":1`, `,"unsettled_calls":[{}]`, `,"calls":[{"status":"completed","outcome":"outcome_unknown"}]`} {
 		result := &core.ToolResult{Content: `{"cell_id":"c","status":"running"` + suffix + `}`}
-		got, _ := RenderCodeModeToolCall(call, result, 120, false, ToolSuccess)
+		got, _ := RenderCodeModeToolCall(call, result, 120, false, ToolSuccess, CodeModeRenderOptions{})
 		if !strings.HasPrefix(got, ErrorCircle()) || !strings.Contains(got, "uncertain external effects") {
 			t.Errorf("explicit uncertain effects suppressed during running observation: %q", got)
 		}
@@ -139,7 +139,7 @@ func TestCodeModeInFlightCallsAreNotUncertainEffects(t *testing.T) {
 
 func TestCodeModeMissingReceiptDoesNotClaimReturn(t *testing.T) {
 	call := scriptTestCall(tools.CodeWaitToolName, "", "c")
-	got, _ := RenderCodeModeToolCall(call, nil, 120, false, ToolSuccess)
+	got, _ := RenderCodeModeToolCall(call, nil, 120, false, ToolSuccess, CodeModeRenderOptions{})
 	if strings.Contains(StripANSI(got), "tool returned") || strings.HasPrefix(got, SuccessCircle()) {
 		t.Fatalf("absent receipt claimed tool completion: %q", got)
 	}

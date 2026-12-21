@@ -98,6 +98,9 @@ func (m *Model) handleStreamToolEnd(msg streamEventMsg, ev ui.StreamEvent, state
 	m.setRetryStatus("")
 	m.resetAttemptUsage()
 	m.stats.ToolEnd()
+	if ui.IsScriptTool(ev.ToolName) {
+		state.cmds = append(state.cmds, m.refreshScriptStatus())
+	}
 	// Update segment status
 	if m.tracker != nil {
 		m.tracker.HandleToolEndWithResult(ev.ToolCallID, ev.ToolSuccess, ev.ToolInfo, ev.ToolOutput, ev.ToolContentParts)

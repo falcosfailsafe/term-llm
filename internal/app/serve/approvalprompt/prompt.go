@@ -8,6 +8,7 @@ import (
 )
 
 type Prompt struct {
+	SessionID           string   `json:"-"` // internal owner of a cell approval
 	CellID              string   `json:"cell_id,omitempty"`
 	ApprovalID          string   `json:"approval_id"`
 	Path                string   `json:"path"`

@@ -88,7 +88,7 @@ func TestCodeModeMediaEmissionsAndPrivacy(t *testing.T) {
 			}
 			ctx := asyncCodeContext("media", "outer")
 			ch := make(chan core.Event, 64)
-			result, err := e.codeModeSessions.exec(ctx, `const r = await tools.show_media({}); `+tc.code, 3*time.Second, 0, corestream.NewSender(ctx, ch))
+			result, err := e.codeModeSessions.exec(ctx, `const r = await tools.show_media({}); `+tc.code, "", 3*time.Second, 0, corestream.NewSender(ctx, ch))
 			if err != nil || !isCodeModeTerminal(result.Status) {
 				t.Fatalf("expected a terminal result: %+v, %v", result, err)
 			}

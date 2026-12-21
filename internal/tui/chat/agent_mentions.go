@@ -8,6 +8,7 @@ import (
 
 	"github.com/term-llm/term-llm/internal/llm/engine"
 	"github.com/term-llm/term-llm/internal/mentions"
+	"github.com/term-llm/term-llm/internal/session"
 )
 
 // AgentMentionCapability is the narrow, read-only runtime authority injected
@@ -39,6 +40,7 @@ func (m *Model) CurrentAgentMentionEngine() *engine.Engine {
 
 func (m *Model) replaceEngine(engine *engine.Engine) {
 	engine.SetStallGuard(m.engine.StallGuard())
+	engine.SetCodeModeCellIDReserver(session.CodeCellIDReserver(m.store))
 	m.engine = engine
 	m.contextSessionID = ""
 	m.agentMentionEngine.Store(engine)

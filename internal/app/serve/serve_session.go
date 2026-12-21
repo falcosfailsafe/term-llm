@@ -751,7 +751,7 @@ func (m *serveSessionManager) UnresolvedInteractionSummaries() map[string]serveI
 				summary.RequiredSince = created
 			}
 		}
-		for _, prompt := range rt.pendingApprovalPrompts() {
+		for _, prompt := range rt.sessionApprovalPrompts(id) {
 			summary.Count++
 			kindSet[pendingApprovalInteractionKind(prompt)] = struct{}{}
 			created := time.UnixMilli(prompt.CreatedAt).UTC()

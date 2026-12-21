@@ -12,6 +12,7 @@ type CodeModeEnvelope struct {
 	LiveCellIDs          []string              `json:"live_cell_ids,omitempty"`
 	StateOverwrittenKeys []string              `json:"state_overwritten_keys,omitempty"`
 	CellID               string                `json:"cell_id"`
+	Label                string                `json:"label,omitempty"`
 	ToolCallID           string                `json:"tool_call_id,omitempty"`
 	Status               string                `json:"status"`
 	Error                string                `json:"error,omitempty"`
@@ -49,6 +50,7 @@ func CodeModeEnvelopeFor(result CodeModeCallResult, toolCallID string) CodeModeE
 	envelope := CodeModeEnvelope{
 		LiveCellIDs: result.LiveCellIDs, StateOverwrittenKeys: result.StateOverwrittenKeys,
 		CellID:          result.CellID,
+		Label:           result.Label,
 		ToolCallID:      toolCallID,
 		Status:          result.Status,
 		Error:           result.Error,
@@ -88,4 +90,29 @@ func MarshalCodeModeJSON(value any) ([]byte, error) {
 		return nil, err
 	}
 	return bytes.TrimSuffix(buffer.Bytes(), []byte("\n")), nil
+}
+
+// CodeModeOutputBudget is fixed before an observation drains queued output.
+type CodeModeOutputBudget struct {
+	Tokens int
+	Chars  int
+	CallID string
+}
+
+// TextBytes reserves receipt space before draining visible text.
+func (b CodeModeOutputBudget) TextBytes(result CodeModeCallResult) int {
+	bytes := b.Tokens * 4
+	if b.Chars <= 0 {
+		return bytes
+	}
+	// Reserve all optional flags and the exact sanitized status/audit envelope,
+	// plus slack for its separator and a possible elapsed-time digit change.
+	result.OutputLimited = true
+	result.HasMoreOutput = true
+	result.OutputTruncated = true
+	raw, err := MarshalCodeModeJSON(CodeModeEnvelopeFor(result, b.CallID))
+	if err != nil {
+		return 0
+	}
+	return min(bytes, max(0, b.Chars-len(raw)-256))
 }
