@@ -46,6 +46,11 @@
       }
     },
     {
+      "type": "reasoning_delta",
+      "reasoning_kind": "encrypted",
+      "encrypted": "term-llm.anthropic.blocks.v1:{\"blocks\":[{\"type\":\"thinking\",\"thinking\":\"The user wants me to read the file notes.txt and find a secret word in it.\",\"signature\":\"EuMCCrYBCBIYAipA5VjSSDQYZXYUvQA0SHMxxtKxxlAoYqkEthGdJCiqUC5cv2/IqQFo1YqOFGFHjY6NX0eJa5gZSUM1e964ia6iwTIYY2xhdWRlLW9wdXMtNC01LTIwMjUxMTAxOABCCHRoaW5raW5nWiQxZjVmNDY0Yy1iMWZiLTQzOTItODNkNC1iMjhmMzExYjJmYjWaARoKGGNsYXVkZS1vcHVzLTQtNS0yMDI1MTEwMagBgKmx1gYSDIUzTmxLD4cmeKJqShoMOFbJb2H5CcXjaWWQIjCtG/qeHFSWFeugc0BNVseAO5zm9jhoeH533DnZ/lqt9CqtODvp5+M8jAynpeVbLegqWoKkkrJWKupoaCYW0NbovtCyOEsrcm3z/f5k9VX4X7UdDDPbMj7BDwco0/e9BOuFU9aEaiZKNc383G+v9nZuSZSFnEteToBk6vx/ky2Rfh2abRy9eZr5BbqlsBgB\"},{\"type\":\"tool_use\",\"id\":\"toolu_01LKobwBT6G844Pv5PYhkaHv\"}]}"
+    },
+    {
       "type": "usage",
       "usage": {
         "InputTokens": 628,

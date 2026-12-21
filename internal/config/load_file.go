@@ -339,6 +339,9 @@ func decodeConfig(file *fileSettings, prepareProxy func(*Config, *fileSettings) 
 	if err := cfg.ValidateProviderDiscovery(); err != nil {
 		return nil, err
 	}
+	if _, err := ParsePromptCache(cfg.PromptCacheMode()); err != nil {
+		return nil, fmt.Errorf("invalid prompt_cache: %w", err)
+	}
 	if err := cfg.ValidateLifecycle(); err != nil {
 		return nil, err
 	}

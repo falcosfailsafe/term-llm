@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/term-llm/term-llm/internal/llm/core"
 )
 
 // UsageCall is usage and performance data for one provider request made by this
@@ -15,14 +17,16 @@ type UsageCall struct {
 	OutputTokens      int
 	CachedInputTokens int
 	CacheWriteTokens  int
-	TTFT              time.Duration
-	GenerationTime    time.Duration
-	ObservedOutput    bool
-	Compaction        bool
-	Handover          bool
-	SideQuestion      bool
-	Guardian          bool
-	Subagent          bool
+	// CacheWrite1hTokens is the part of CacheWriteTokens billed at the one-hour rate.
+	CacheWrite1hTokens int
+	TTFT               time.Duration
+	GenerationTime     time.Duration
+	ObservedOutput     bool
+	Compaction         bool
+	Handover           bool
+	SideQuestion       bool
+	Guardian           bool
+	Subagent           bool
 }
 
 // Kind names why the request was billed. The values deliberately match the
@@ -126,10 +130,17 @@ func (s *SessionStats) SetModel(model string) { s.currentModel = strings.TrimSpa
 func (s *SessionStats) Model() string { return s.currentModel }
 
 func (s *SessionStats) AddUsage(input, output, cached, cacheWrite int) {
-	s.addUsageAt(input, output, cached, cacheWrite, time.Now(), true)
+	s.AddRequestUsage(core.Usage{InputTokens: input, OutputTokens: output, CachedInputTokens: cached, CacheWriteTokens: cacheWrite})
 }
 
-func (s *SessionStats) addUsageAt(input, output, cached, cacheWrite int, now time.Time, recordPerformance bool) {
+// AddRequestUsage is AddUsage for callers that hold the provider's full
+// counters, including how much of the cache write was billed at the 1h rate.
+func (s *SessionStats) AddRequestUsage(u core.Usage) {
+	s.addUsageAt(u, time.Now(), true)
+}
+
+func (s *SessionStats) addUsageAt(u core.Usage, now time.Time, recordPerformance bool) {
+	input, output, cached, cacheWrite := u.InputTokens, u.OutputTokens, u.CachedInputTokens, u.CacheWriteTokens
 	s.stopActivityAt(now)
 	s.accrueActiveTimeAt(now)
 	s.lastEventTime = now
@@ -150,7 +161,7 @@ func (s *SessionStats) addUsageAt(input, output, cached, cacheWrite int, now tim
 		s.peakInputTokens = totalContext
 	}
 
-	call := UsageCall{Model: s.currentModel, InputTokens: input, OutputTokens: output, CachedInputTokens: cached, CacheWriteTokens: cacheWrite}
+	call := UsageCall{Model: s.currentModel, InputTokens: input, OutputTokens: output, CachedInputTokens: cached, CacheWriteTokens: cacheWrite, CacheWrite1hTokens: u.CacheWrite1hTokens}
 	if recordPerformance && s.activityDuration > 0 {
 		call.ObservedOutput = true
 		call.GenerationTime = s.activityDuration
@@ -164,13 +175,14 @@ func (s *SessionStats) addUsageAt(input, output, cached, cacheWrite int, now tim
 
 // AddCompactionUsage records a helper compaction call against the current model.
 // Unlike AddUsage, it deliberately leaves pending main-call timing untouched.
-func (s *SessionStats) AddCompactionUsage(input, output, cached, cacheWrite int) {
-	s.AddCompactionUsageForModel(s.currentModel, input, output, cached, cacheWrite)
+func (s *SessionStats) AddCompactionUsage(u core.Usage) {
+	s.AddCompactionUsageForModel(s.currentModel, u)
 }
 
 // AddCompactionUsageForModel records compaction usage against the model that
 // performed it without changing the model or timing of a pending main call.
-func (s *SessionStats) AddCompactionUsageForModel(model string, input, output, cached, cacheWrite int) {
+func (s *SessionStats) AddCompactionUsageForModel(model string, u core.Usage) {
+	input, output, cached, cacheWrite := u.InputTokens, u.OutputTokens, u.CachedInputTokens, u.CacheWriteTokens
 	if input == 0 && output == 0 && cached == 0 && cacheWrite == 0 {
 		return
 	}
@@ -185,12 +197,13 @@ func (s *SessionStats) AddCompactionUsageForModel(model string, input, output, c
 		s.peakInputTokens = totalContext
 	}
 	s.usageCalls = append(s.usageCalls, UsageCall{
-		Model:             strings.TrimSpace(model),
-		InputTokens:       input,
-		OutputTokens:      output,
-		CachedInputTokens: cached,
-		CacheWriteTokens:  cacheWrite,
-		Compaction:        true,
+		Model:              strings.TrimSpace(model),
+		InputTokens:        input,
+		OutputTokens:       output,
+		CachedInputTokens:  cached,
+		CacheWriteTokens:   cacheWrite,
+		CacheWrite1hTokens: u.CacheWrite1hTokens,
+		Compaction:         true,
 	})
 	s.CompactionInputTokens += input
 	s.CompactionOutputTokens += output

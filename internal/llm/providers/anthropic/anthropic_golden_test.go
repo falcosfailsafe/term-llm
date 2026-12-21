@@ -34,8 +34,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/term-llm/term-llm/internal/llm/core"
-	llmstream "github.com/term-llm/term-llm/internal/llm/core/stream"
 	"hash/crc32"
 	"io"
 	"net/http"
@@ -48,6 +46,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/term-llm/term-llm/internal/llm/core"
+	llmstream "github.com/term-llm/term-llm/internal/llm/core/stream"
 )
 
 // The fixtures are shared with the root llm package, whose Bedrock golden test
@@ -275,13 +276,17 @@ func goldenDiff(want, got string) string {
 // goldenAssistantFromEvents rebuilds the assistant turn the engine would
 // replay: reasoning (with signature), text, and tool calls.
 func goldenAssistantFromEvents(events []core.Event) (core.Message, []core.ToolCall) {
-	var reasoning, signature, text strings.Builder
+	var reasoning, text strings.Builder
+	var encrypted string
 	var calls []core.ToolCall
 	for _, ev := range events {
 		switch ev.Type {
 		case core.EventReasoningDelta:
 			reasoning.WriteString(ev.Text)
-			signature.WriteString(ev.ReasoningEncryptedContent)
+			// Like the engine, the last encrypted payload of a turn wins.
+			if ev.ReasoningEncryptedContent != "" {
+				encrypted = ev.ReasoningEncryptedContent
+			}
 		case core.EventTextDelta:
 			text.WriteString(ev.Text)
 		case core.EventToolCall:
@@ -291,12 +296,12 @@ func goldenAssistantFromEvents(events []core.Event) (core.Message, []core.ToolCa
 		}
 	}
 	msg := core.Message{Role: core.RoleAssistant}
-	if signature.Len() > 0 || reasoning.Len() > 0 || text.Len() > 0 {
+	if encrypted != "" || reasoning.Len() > 0 || text.Len() > 0 {
 		msg.Parts = append(msg.Parts, core.Part{
 			Type:                      core.PartText,
 			Text:                      text.String(),
 			ReasoningContent:          reasoning.String(),
-			ReasoningEncryptedContent: signature.String(),
+			ReasoningEncryptedContent: encrypted,
 		})
 	}
 	for i := range calls {

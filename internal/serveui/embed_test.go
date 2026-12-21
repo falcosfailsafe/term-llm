@@ -377,7 +377,8 @@ func TestProductionBundleSizeBudgets(t *testing.T) {
 		// Remote MCP registration, review, per-client approval and recovery, and
 		// the responsive catalog bring the two standalone assets to 408.4/138.6
 		// and 100.9/20.8 kB. Keep the two-file contract and ~1% headroom.
-		"dist/proxy.js":  {raw: 412_000, gzip: 140_000},
+		// The Debug tab's hidden-header pattern editor takes JS to ~413.0/140.4 kB.
+		"dist/proxy.js":  {raw: 417_000, gzip: 141_800},
 		"dist/proxy.css": {raw: 101_800, gzip: 21_050},
 	}
 	for name, budget := range budgets {

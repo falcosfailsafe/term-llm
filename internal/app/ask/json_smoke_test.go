@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/ui"
 )
 
@@ -20,7 +21,7 @@ func TestAskJSONEndToEndSmoke(t *testing.T) {
 		ui.ToolEndEvent("call-1", "read_file", "(announcement.md)", true),
 		ui.TextEvent("Here is what I found:\n"),
 		ui.TextEvent("Ruby 4.0 was released.\n"),
-		ui.UsageEvent(120, 45, 30, 0),
+		ui.UsageEvent(core.Usage{InputTokens: 120, OutputTokens: 45, CachedInputTokens: 30, CacheWriteTokens: 0}),
 		ui.DoneEvent(45),
 	}
 

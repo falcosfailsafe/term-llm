@@ -58,6 +58,11 @@ export const SLASH_COMMANDS = [
     description: 'Archive or restore this conversation',
     streamingSafe: true,
   },
+  {
+    command: '/cache',
+    description: "Show or set how long Claude's prompt cache lasts",
+    streamingSafe: true,
+  },
   { command: '/compact', description: 'Compact conversation context' },
   { command: '/commit', description: 'Review, stage, and create a Git commit' },
   { command: '/effort', description: 'Choose reasoning effort' },
@@ -152,6 +157,28 @@ export function skillCompletions(skills: SkillCommand[]): Completion[] {
   });
 }
 
+const CACHE_MODES = {
+  auto: '5 minutes, then 1 hour after the first longer pause',
+  '5m': 'Always 5 minutes',
+  '1h': 'Always 1 hour; cache writes cost more',
+};
+
+function cacheCompletions(value: string): Completion[] | null {
+  const match = value.match(/^\/cache\s+(\S*)$/i);
+  if (!match) return null;
+  const prefix = match[1].toLowerCase();
+  return Object.entries(CACHE_MODES)
+    .filter(([mode]) => mode.startsWith(prefix))
+    .map(([mode, description]) => ({
+      value: mode,
+      label: `/cache ${mode}`,
+      description,
+      kind: 'slash',
+      streamingSafe: true,
+      replacement: { start: value.length - match[1].length, end: value.length },
+    }));
+}
+
 export function composerCompletions(
   value: string,
   agents: readonly string[],
@@ -164,6 +191,8 @@ export function composerCompletions(
 ): Completion[] {
   const thoughts = thinkingCompletions(value, thinkingDisplay, rawAllowed);
   if (thoughts) return thoughts;
+  const cacheModes = cacheCompletions(value);
+  if (cacheModes) return cacheModes;
   const slash = value.match(/^\/[\w-]*$/);
   if (slash) {
     const entries: Completion[] = [

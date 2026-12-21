@@ -1060,9 +1060,33 @@ providers:
     model: claude-sonnet-4-6-thinking
 ```
 
-The direct Anthropic adapter takes model IDs, context and output limits, effort levels, and thinking support from the live `GET /v1/models` catalog. `term-llm models --provider anthropic` refreshes it, and shell completion for `anthropic:` refreshes it when the cache is missing or older than six hours. Until the first refresh, a bundled copy of the catalog is used. Gateways (`base_url`, `ANTHROPIC_BASE_URL`, or a custom-named `type: anthropic` provider) never write the cache and complete from the bundled list (or your `models:` list). Limits and effort levels for Claude model IDs still come from the catalog.
+The direct Anthropic adapter takes model IDs, context and output limits, effort levels, and thinking support from the live `GET /v1/models` catalog. `term-llm models --provider anthropic` refreshes it, and shell completion for `anthropic:` and the chat `/model` picker refresh it when the cache is missing or older than six hours. The picker opens immediately and adds new models when the refresh finishes. Neither one runs credential commands, so keys stored as `op://`, `file://` or `$(...)` need the explicit command. Until the first refresh, a bundled copy of the catalog is used. Gateways (`base_url`, `ANTHROPIC_BASE_URL`, or a custom-named `type: anthropic` provider) never write the cache and complete from the bundled list (or your `models:` list). Limits and effort levels for Claude model IDs still come from the catalog.
 
 `-thinking` uses adaptive thinking when the catalog reports it, which covers Claude 4.6 and newer; Claude 4.5 and older use a token budget. Effort suffixes (`-low`, `-medium`, `-high`, `-xhigh`, `-max`) are accepted only where the catalog lists them. For example, Sonnet 4.6 and Opus 4.6 have no `-xhigh`, Opus 4.5 stops at `-high`, and Haiku 4.5 and Sonnet 4.5 have none.
+
+On Claude models that tie thinking to the conversation (Opus, Sonnet and Haiku 5.5 and newer, Fable 5.1 and newer), changing tools mid-conversation keeps earlier thinking and the prompt cache: term-llm leaves the original tool list in place and sends additions and removals as messages. Reasoning effort works the same way, so switching level doesn't rewrite the cache. A level changed while Claude is working through tool calls applies from your next message. All of this applies to Anthropic's own API, not Bedrock or custom gateways, where a tool change drops earlier thinking and an effort change rewrites the cache.
+
+If Claude's safety system refuses a request, term-llm reports an error with the category and reason the API gives.
+
+#### Prompt cache lifetime
+
+Claude's prompt cache lasts 5 minutes by default. `/cache` shows or changes that for one terminal or web chat:
+
+| Setting | Behavior |
+|---|---|
+| `/cache auto` | Start at 5 minutes, then use 1 hour after the first pause longer than 5 minutes. This is the default. |
+| `/cache 5m` | Always 5 minutes. |
+| `/cache 1h` | Always 1 hour. Useful when you expect to come back to a chat later. |
+
+Writing to a 1-hour cache costs 2x the normal input price, compared with 1.25x for 5 minutes. Reading from either costs the same. Switching to 1 hour while the cache is still warm rewrites the whole conversation at the higher price; `/cache` tells you roughly how many tokens that is. Switching back to 5 minutes rewrites nothing.
+
+The setting is saved with the chat, copied to its forks, and applies from the next request. To change the default for chats that haven't set their own:
+
+```yaml
+prompt_cache: 1h # auto, 5m, or 1h
+```
+
+This applies only to Claude on Anthropic's own API, not Bedrock, custom gateways or `claude-bin`. Subagents, `ask`, jobs, Telegram and background helpers always use 5 minutes. Linked devices can't change it. term-llm never sends requests just to keep a cache alive.
 
 ### AWS Bedrock
 
@@ -1101,7 +1125,7 @@ providers:
       claude-opus-4-6: us.anthropic.claude-opus-4-6-v1
 ```
 
-Suffixes are stripped before lookup, so `claude-sonnet-4-6-1m-thinking` strips to `claude-sonnet-4-6`, resolves through `model_map`, then re-applies thinking and 1M context.
+Suffixes are stripped before lookup, so `claude-sonnet-4-6-1m-thinking` strips to `claude-sonnet-4-6`, resolves through `model_map`, then re-applies thinking and sends the 1M context beta header. `-1m` does not change the context limit term-llm assumes: Claude 4.6 and newer have 1M context without it, and older models stay at 200K.
 
 The geographic prefix (`us.`, `eu.`, `ap.`) is derived from the configured region automatically. For example, `eu-west-1` produces `eu.anthropic.*` IDs, `ap-southeast-1` produces `ap.anthropic.*`, etc. These are cross-region inference profiles, not a guarantee that data stays in the single configured region. The current mapper uses `eu` for `eu-*`, `ap` for `ap-*`, and `us` otherwise. For residency-sensitive workloads, explicitly choose an AWS-supported model or profile in `model_map` and verify its routing policy.
 

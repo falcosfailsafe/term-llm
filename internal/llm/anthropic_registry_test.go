@@ -25,14 +25,22 @@ func TestAnthropicStaticModelsMatchRecordedCatalog(t *testing.T) {
 	if err := json.Unmarshal(data, &live); err != nil {
 		t.Fatal(err)
 	}
-	static := ProviderModels["anthropic"]
-	if len(static) != len(live) {
-		t.Fatalf("static list has %d models, recorded catalog has %d", len(static), len(live))
+	static := make(map[string]ModelEntry)
+	for _, entry := range ProviderModels["anthropic"] {
+		static[entry.ID] = entry
 	}
-	for i, model := range live {
-		entry := static[i]
-		if entry.ID != model.ID || entry.InputLimit != model.InputLimit || entry.OutputLimit != model.OutputLimit || !equalSlice(entry.ReasoningEfforts, model.ReasoningEfforts) {
-			t.Errorf("static[%d] = %+v, recorded = {ID:%s InputLimit:%d OutputLimit:%d Efforts:%v}", i, entry, model.ID, model.InputLimit, model.OutputLimit, model.ReasoningEfforts)
+	// Retired from the Claude API after the catalog was recorded.
+	const retired = "claude-sonnet-4-5-20250929"
+	if _, ok := static[retired]; ok {
+		t.Errorf("static list still offers retired %s", retired)
+	}
+	for _, model := range live {
+		if model.ID == retired {
+			continue
+		}
+		entry, ok := static[model.ID]
+		if !ok || entry.InputLimit != model.InputLimit || entry.OutputLimit != model.OutputLimit || !equalSlice(entry.ReasoningEfforts, model.ReasoningEfforts) {
+			t.Errorf("static[%s] = %+v, recorded = {InputLimit:%d OutputLimit:%d Efforts:%v}", model.ID, entry, model.InputLimit, model.OutputLimit, model.ReasoningEfforts)
 		}
 	}
 }
@@ -91,7 +99,7 @@ func TestAnthropicLiveCatalogTakesPrecedence(t *testing.T) {
 
 func TestAnthropicFallbackWithoutCache(t *testing.T) {
 	withAnthropicCache(t, nil)
-	if got := ProviderModelIDs("anthropic"); len(got) == 0 || got[0] != "claude-haiku-5-5" {
+	if got := ProviderModelIDs("anthropic"); len(got) == 0 || got[0] != "claude-opus-5-6" {
 		t.Fatalf("fallback IDs = %v", got)
 	}
 	for model, want := range map[string]bool{
@@ -104,15 +112,43 @@ func TestAnthropicFallbackWithoutCache(t *testing.T) {
 	}
 }
 
-func TestAnthropicOneMillionKeepsBudgetWithWarmCache(t *testing.T) {
-	withAnthropicCache(t, []core.ModelInfo{{ID: "claude-sonnet-4-5-20250929", InputLimit: 180_000, ReasoningModes: []string{"enabled"}}})
-	if got := InputLimitForProviderModel("anthropic", "claude-sonnet-4-5"); got != 180_000 {
-		t.Fatalf("base model limit = %d, want cached 180000", got)
-	}
-	for _, model := range []string{"claude-sonnet-4-5-1m", "claude-sonnet-4-5-20250929-1m"} {
-		if got := InputLimitForProviderModel("anthropic", model); got != 980_000 {
-			t.Errorf("InputLimitForProviderModel(%q) = %d, want 980000", model, got)
-		}
+// -1m is only an alias, and Bedrock IDs name the same models, so both get the
+// base model's limits.
+func TestClaudeModelLimitsIgnoreAliasSuffixes(t *testing.T) {
+	warm := []core.ModelInfo{{ID: "claude-sonnet-4-5-20250929", InputLimit: 180_000, OutputLimit: 64_000}}
+	for name, cached := range map[string][]core.ModelInfo{"cold cache": nil, "warm cache": warm} {
+		t.Run(name, func(t *testing.T) {
+			withAnthropicCache(t, cached)
+			for _, tt := range []struct {
+				provider, model string
+				input, output   int
+			}{
+				{"anthropic", "claude-sonnet-4-5-1m", 180_000, 64_000},
+				{"anthropic", "claude-sonnet-4-5-20250929-1m", 180_000, 64_000},
+				{"anthropic", "claude-sonnet-4-5-1m-high", 180_000, 64_000},
+				{"anthropic", "claude-sonnet-4-5-1m-thinking", 180_000, 64_000},
+				{"anthropic", "claude-sonnet-4-6-1m", 980_000, 128_000},
+				{"anthropic", "claude-opus-5-6-high", 980_000, 128_000},
+				{"bedrock", "claude-sonnet-4-5-1m", 180_000, 64_000},
+				{"bedrock", "claude-opus-4-7-1m-high", 980_000, 128_000},
+				{"bedrock", "us.anthropic.claude-opus-5-5", 980_000, 128_000},
+				{"bedrock", "global.anthropic.claude-opus-5-6-high", 980_000, 128_000},
+				{"bedrock", "jp.anthropic.claude-opus-4-7", 980_000, 128_000},
+				{"bedrock", "us.anthropic.claude-opus-4-6-v1", 980_000, 128_000},
+				{"bedrock", "us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0", 180_000, 64_000},
+				{"bedrock", "us.anthropic.claude-sonnet-4-5-20250929-v1:0-1m", 180_000, 64_000},
+				{"bedrock", "anthropic.claude-haiku-4-5-20251001-v1:0", 180_000, 64_000},
+				// AWS lists a lower output cap for this model than the direct API.
+				{"bedrock", "eu.anthropic.claude-sonnet-4-6", 980_000, 64_000},
+			} {
+				if got := InputLimitForProviderModel(tt.provider, tt.model); got != tt.input {
+					t.Errorf("InputLimitForProviderModel(%q, %q) = %d, want %d", tt.provider, tt.model, got, tt.input)
+				}
+				if got := OutputLimitForModel(tt.model); got != tt.output {
+					t.Errorf("OutputLimitForModel(%q) = %d, want %d", tt.model, got, tt.output)
+				}
+			}
+		})
 	}
 }
 
@@ -133,13 +169,6 @@ func TestAnthropicLiveCatalogOverridesCuratedRows(t *testing.T) {
 	}
 	if got := anthropic.ClampOutputTokensForRequest(100_000, "claude-sonnet-4-6"); got != 32_000 {
 		t.Errorf("output clamp = %d, want cached 32000", got)
-	}
-}
-
-func TestAnthropicOneMillionWithEffortSuffix(t *testing.T) {
-	withAnthropicCache(t, []core.ModelInfo{{ID: "claude-sonnet-4-5-20250929", InputLimit: 180_000}})
-	if got := InputLimitForProviderModel("anthropic", "claude-sonnet-4-5-1m-high"); got != 980_000 {
-		t.Fatalf("-1m with effort suffix = %d, want 980000", got)
 	}
 }
 

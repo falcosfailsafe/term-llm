@@ -24,8 +24,6 @@
   },
   "body": {
     "anthropic_beta": [
-      "web-search-2025-03-05",
-      "web-fetch-2025-09-10",
       "context-1m-2025-08-07"
     ],
     "anthropic_version": "bedrock-2023-05-31",

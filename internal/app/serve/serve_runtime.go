@@ -1242,10 +1242,7 @@ func (rt *serveRuntime) persistTurnAccounting(ctx context.Context, persisted boo
 		// billable counters, or a failed write, must leave the time for the
 		// next turn that does reach the store.
 		timing := rt.pendingTurnTiming()
-		if rt.recordDurableModelUsageTimed(ctx, sessionID, rt.usageModel(), session.ModelUsageMain, core.Usage{
-			InputTokens: metrics.InputTokens, OutputTokens: metrics.OutputTokens,
-			CachedInputTokens: metrics.CachedInputTokens, CacheWriteTokens: metrics.CacheWriteTokens,
-		}, 1, metrics.ToolCalls, timing) {
+		if rt.recordDurableModelUsageTimed(ctx, sessionID, rt.usageModel(), session.ModelUsageMain, metrics.Usage(), 1, metrics.ToolCalls, timing) {
 			rt.commitTurnTiming(timing)
 		}
 	}

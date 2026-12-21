@@ -95,21 +95,11 @@ func refreshProviderCompletionCaches(toComplete string, cfg *config.Config) {
 // (base_url or ANTHROPIC_BASE_URL) keep their configured/curated lists.
 func refreshAnthropicCompletionCache(toComplete string, cfg *config.Config) {
 	provider, _, completingModel := strings.Cut(toComplete, ":")
-	if !completingModel || anthropic.AnthropicModelCacheFresh() {
+	if !completingModel {
 		return
 	}
-	var providerCfg config.ProviderConfig
-	if cfg != nil {
-		providerCfg = cfg.Providers[provider]
-	}
-	if len(providerCfg.Models) > 0 || llm.UsesScopedEndpointCatalog(provider, providerCfg) {
-		return
-	}
-	if config.InferProviderType(provider, providerCfg.Type) != config.ProviderTypeAnthropic {
-		return
-	}
-	resolved, err := llm.ResolveModelDiscoveryConfig(provider, providerCfg)
-	if err != nil || !claimAnthropicCatalogRefresh() {
+	resolved, ok := llm.AnthropicCatalogRefreshTarget(cfg, provider)
+	if !ok || !claimAnthropicCatalogRefresh() {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), anthropicCompletionRefreshTimeout)

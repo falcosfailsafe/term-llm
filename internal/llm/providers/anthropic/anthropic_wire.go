@@ -10,6 +10,7 @@ const anthropicCacheEphemeral = "ephemeral"
 
 type anthropicCacheControl struct {
 	Type string `json:"type"`
+	TTL  string `json:"ttl,omitempty"` // empty means five minutes
 }
 
 func newAnthropicEphemeralCache() *anthropicCacheControl {
@@ -66,6 +67,13 @@ type anthropicThinkingBlock struct {
 
 func (b *anthropicThinkingBlock) setCacheControl(*anthropicCacheControl) bool { return false }
 
+type anthropicRedactedThinkingBlock struct {
+	Type string `json:"type"`
+	Data string `json:"data"`
+}
+
+func (b *anthropicRedactedThinkingBlock) setCacheControl(*anthropicCacheControl) bool { return false }
+
 type anthropicToolUseBlock struct {
 	Type  string          `json:"type"`
 	ID    string          `json:"id"`
@@ -91,6 +99,8 @@ func (b *anthropicToolResultBlock) setCacheControl(cc *anthropicCacheControl) bo
 type anthropicMessage struct {
 	Role    string           `json:"role"`
 	Content []anthropicBlock `json:"content"`
+	// OutputConfig changes the effort of later turns on a system message.
+	OutputConfig *anthropicOutputConfig `json:"output_config,omitempty"`
 }
 
 type anthropicInputSchema struct {
@@ -117,8 +127,16 @@ type anthropicToolChoice struct {
 }
 
 type anthropicThinking struct {
-	Type         string `json:"type"`
-	BudgetTokens int64  `json:"budget_tokens,omitempty"`
+	Type         string                         `json:"type"`
+	BudgetTokens int64                          `json:"budget_tokens,omitempty"`
+	Display      string                         `json:"display,omitempty"`
+	BlockBinding *anthropicThinkingBlockBinding `json:"block_binding,omitempty"`
+}
+
+// anthropicThinkingBlockBinding controls the prefix check on replayed thinking
+// blocks (beta thinking-binding-controls-2026-08-01).
+type anthropicThinkingBlockBinding struct {
+	PrefixMismatchBehavior string `json:"prefix_mismatch_behavior"`
 }
 
 type anthropicOutputConfig struct {
@@ -144,6 +162,13 @@ type anthropicUsage struct {
 	OutputTokens             int64 `json:"output_tokens"`
 	CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
 	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
+	CacheCreation            struct {
+		Ephemeral1hInputTokens int64 `json:"ephemeral_1h_input_tokens"`
+	} `json:"cache_creation"`
+	ServerToolUse struct {
+		WebSearchRequests int64 `json:"web_search_requests"`
+		WebFetchRequests  int64 `json:"web_fetch_requests"`
+	} `json:"server_tool_use"`
 }
 
 type anthropicResponseBlock struct {
@@ -151,18 +176,34 @@ type anthropicResponseBlock struct {
 	Text      string          `json:"text"`
 	Thinking  string          `json:"thinking"`
 	Signature string          `json:"signature"`
+	Data      string          `json:"data"` // redacted_thinking payload
 	ID        string          `json:"id"`
 	Name      string          `json:"name"`
 	Input     json.RawMessage `json:"input"`
 }
 
 type anthropicDelta struct {
-	Type        string `json:"type"`
-	Text        string `json:"text"`
-	PartialJSON string `json:"partial_json"`
-	StopReason  string `json:"stop_reason"`
-	Thinking    string `json:"thinking"`
-	Signature   string `json:"signature"`
+	Type        string               `json:"type"`
+	Text        string               `json:"text"`
+	PartialJSON string               `json:"partial_json"`
+	StopReason  string               `json:"stop_reason"`
+	StopDetails anthropicStopDetails `json:"stop_details"`
+	Thinking    string               `json:"thinking"`
+	Signature   string               `json:"signature"`
+}
+
+// anthropicStopDetails explains a refusal; both fields can be null.
+type anthropicStopDetails struct {
+	Category    string `json:"category"`
+	Explanation string `json:"explanation"`
+}
+
+// anthropicInputTransformation reports a replayed thinking block the API
+// dropped or let through.
+type anthropicInputTransformation struct {
+	Type   string `json:"type"`
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
 }
 
 type anthropicErrorDetail struct {
@@ -174,8 +215,9 @@ type anthropicStreamEvent struct {
 	Type    string `json:"type"`
 	Index   int64  `json:"index"`
 	Message struct {
-		Usage      anthropicUsage `json:"usage"`
-		StopReason string         `json:"stop_reason"`
+		Usage                anthropicUsage                 `json:"usage"`
+		StopReason           string                         `json:"stop_reason"`
+		InputTransformations []anthropicInputTransformation `json:"input_transformations"`
 	} `json:"message"`
 	ContentBlock anthropicResponseBlock `json:"content_block"`
 	Delta        anthropicDelta         `json:"delta"`

@@ -296,12 +296,12 @@ func (a *StreamAdapter) ProcessStream(ctx context.Context, stream core.Stream) {
 			a.updateStats(func(stats *SessionStats) { stats.GenerationEnd() })
 			if event.Use != nil {
 				totalTokens = event.Use.OutputTokens
-				usageEvent := UsageEvent(event.Use.InputTokens, event.Use.OutputTokens, event.Use.CachedInputTokens, event.Use.CacheWriteTokens)
+				usageEvent := UsageEvent(*event.Use)
 				if !emit(usageEvent) {
 					return
 				}
 				a.updateStats(func(stats *SessionStats) {
-					stats.AddUsage(event.Use.InputTokens, event.Use.OutputTokens, event.Use.CachedInputTokens, event.Use.CacheWriteTokens)
+					stats.AddRequestUsage(*event.Use)
 				})
 				if !event.Use.BillableCountersZero() && !a.attemptUsageCommitted {
 					a.attemptInput += event.Use.InputTokens

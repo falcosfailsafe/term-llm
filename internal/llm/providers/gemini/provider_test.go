@@ -73,6 +73,13 @@ func TestBuildGeminiContents_DeveloperRole(t *testing.T) {
 	}
 }
 
+func TestBuildGeminiContents_TrailingDeveloper(t *testing.T) {
+	_, contents := buildGeminiContents([]core.Message{core.UserText("question"), core.DeveloperText("answer now")})
+	if len(contents) != 2 || contents[1].Role != geminiRoleUser || contents[1].Parts[0].Text != "<developer>\nanswer now\n</developer>" {
+		t.Fatalf("contents = %#v, want a trailing developer turn", contents)
+	}
+}
+
 func TestBuildGeminiContents_DropsDanglingToolCalls(t *testing.T) {
 	_, contents := buildGeminiContents([]core.Message{
 		core.UserText("Run shell"),

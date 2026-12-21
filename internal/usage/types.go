@@ -16,6 +16,7 @@ type UsageEntry struct {
 	InputTokens         int
 	OutputTokens        int
 	CacheWriteTokens    int     // cache_creation for Claude
+	CacheWrite1hTokens  int     // part of CacheWriteTokens written to a one-hour cache
 	CacheReadTokens     int     // cache_read tokens
 	ReasoningTokens     int     // provider-reported reasoning tokens
 	CostUSD             float64 // Pre-calculated cost if available

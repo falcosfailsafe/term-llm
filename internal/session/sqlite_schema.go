@@ -12,7 +12,9 @@ import (
 	"github.com/term-llm/term-llm/internal/session/codecelldb"
 	"github.com/term-llm/term-llm/internal/session/countdb"
 	"github.com/term-llm/term-llm/internal/session/modelevidence"
+	"github.com/term-llm/term-llm/internal/session/modelusagedb"
 	"github.com/term-llm/term-llm/internal/session/notificationdb"
+	"github.com/term-llm/term-llm/internal/session/promptcachedb"
 	"github.com/term-llm/term-llm/internal/sqliteutil"
 )
 
@@ -1208,7 +1210,7 @@ var migrations = append([]migration{
 		version:     58,
 		description: "durable per-model usage attribution",
 		up: func(db schemaExecutor) error {
-			_, err := db.Exec(modelUsageSchemaV58)
+			_, err := db.Exec(modelusagedb.SchemaV58)
 			return err
 		},
 	},
@@ -1219,7 +1221,7 @@ var migrations = append([]migration{
 			// An intermediate build stamped version 58 without ever creating
 			// the table, so recreate it before altering. The DDL is
 			// CREATE TABLE IF NOT EXISTS and already carries both columns.
-			if _, err := db.Exec(modelUsageSchemaV58); err != nil {
+			if _, err := db.Exec(modelusagedb.SchemaV58); err != nil {
 				return err
 			}
 			// Fresh databases already carry these columns from the canonical
@@ -1666,7 +1668,7 @@ func initSchema(db *sql.DB) error {
 			if userTables != 0 {
 				return fmt.Errorf("unknown unversioned session schema: found %d unrelated tables; restore a backup or move the database aside to recreate it", userTables)
 			}
-			if _, err := tx.Exec(canonicalSessionSchema + notificationdb.SchemaV68 + authorSchemaV69 + notificationdb.LinkedToolHandoffSchemaV71 + notificationdb.LinkedToolReceiptSchemaV72 + codecelldb.SchemaV82); err != nil {
+			if _, err := tx.Exec(canonicalSessionSchema + notificationdb.SchemaV68 + authorSchemaV69 + notificationdb.LinkedToolHandoffSchemaV71 + notificationdb.LinkedToolReceiptSchemaV72 + codecelldb.SchemaV82 + promptcachedb.FreshV83); err != nil {
 				return fmt.Errorf("bootstrap canonical session schema: %w", err)
 			}
 			if err := ensureCurrentSessionIndexes(tx); err != nil {

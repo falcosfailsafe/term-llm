@@ -203,7 +203,7 @@ var anthropicDatedSuffix = regexp.MustCompile(`-\d{8}$`)
 
 // anthropicBedrockQualified matches Bedrock model IDs such as
 // us.anthropic.claude-haiku-4-5-20251001-v1:0 or anthropic.claude-sonnet-4-6.
-var anthropicBedrockQualified = regexp.MustCompile(`^(?:[a-z]+\.)?anthropic\.(claude-.+?)(?:-v\d+(?::\d+)?)?$`)
+var anthropicBedrockQualified = regexp.MustCompile(`^(?:[a-z-]+\.)?anthropic\.(claude-.+?)(?:-v\d+(?::\d+)?)?$`)
 
 // anthropicModelAlias reduces a model ID to its undated Claude name so
 // claude-haiku-4-5, claude-haiku-4-5-20251001, and the Bedrock ID

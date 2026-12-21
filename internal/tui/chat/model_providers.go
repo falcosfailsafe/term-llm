@@ -27,7 +27,7 @@ func cachedOAuthPickerModels(cfg *config.Config, provider string) ([]core.ModelI
 	return responsesproviders.CachedChatGPTModels()
 }
 
-type geminiPickerRefreshedMsg struct {
+type modelPickerRefreshedMsg struct {
 	recent     []string
 	generation uint64
 }
@@ -37,11 +37,11 @@ func (m *Model) openModelPicker() tea.Cmd {
 	history, _ := config.LoadModelHistory()
 	recent := config.ModelHistoryOrder(history)
 	m.dialog.ShowModelPicker(m.providerKey+":"+m.modelName, GetAvailableProviders(m.config), recent)
-	refresh := llm.GeminiPickerRefresh(m.config)
+	refresh := llm.ModelPickerRefresh(m.config)
 	if refresh == nil {
 		return nil
 	}
-	msg := geminiPickerRefreshedMsg{recent: recent, generation: m.dialog.pickerGeneration}
+	msg := modelPickerRefreshedMsg{recent: recent, generation: m.dialog.pickerGeneration}
 	parent := m.rootContext()
 	return func() tea.Msg {
 		refresh(parent)
@@ -49,7 +49,7 @@ func (m *Model) openModelPicker() tea.Cmd {
 	}
 }
 
-func (m *Model) updateModelPicker(msg geminiPickerRefreshedMsg) {
+func (m *Model) updateModelPicker(msg modelPickerRefreshedMsg) {
 	d := m.dialog
 	if d.Type() != DialogModelPicker || msg.generation != d.pickerGeneration {
 		return

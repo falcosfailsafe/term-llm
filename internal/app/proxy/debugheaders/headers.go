@@ -14,7 +14,7 @@ const (
 	UpstreamResponse      = "upstream-response.headers"
 	debugHeaderCountLimit = 48
 	debugHeaderNameLimit  = 100
-	debugHeaderValueLimit = 256
+	debugHeaderValueLimit = 2000 // Beta lists routinely exceed a few hundred bytes.
 )
 
 type Field struct {
@@ -37,7 +37,8 @@ type Transport struct {
 	Observe       func(string, []byte)
 	CallerHeader  string
 	Substitutions http.Header
-	Redact        func(string) string
+	Names         *NameFilter         // header names whose values are hidden
+	Redact        func(string) string // scrubs known and recognizable secrets
 }
 
 func (t Transport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -66,9 +67,8 @@ func (t Transport) Record(file string, h http.Header, status int) {
 			field.Value = "[redacted]"
 			if file != UpstreamResponse && name == "Authorization" {
 				field.Value = debugBearerPreview(values)
-			} else if !replaced && !strings.EqualFold(name, t.CallerHeader) && safeDebugHeaderValue(name) {
-				field.Value = t.Redact(values[0])
-				field.Value = field.Value[:min(len(field.Value), debugHeaderValueLimit)]
+			} else if !replaced && !strings.EqualFold(name, t.CallerHeader) && !t.Names.Hides(name) {
+				field.Value = t.preview(values)
 			}
 		}
 		summary.Fields = append(summary.Fields, field)
@@ -81,14 +81,14 @@ func (t Transport) Record(file string, h http.Header, status int) {
 	}
 }
 
-// Most headers, including unknown headers, auth challenges and session IDs,
-// stay redacted. Keep values for a small set of protocol and client diagnostics.
-func safeDebugHeaderValue(name string) bool {
-	switch name {
-	case "Content-Type", "Content-Encoding", "Accept", "Accept-Encoding", "User-Agent", "X-Opencode-Client":
-		return true
+// preview redacts before cutting so a partial secret cannot escape detection,
+// and marks the cut so a shortened value is not mistaken for the whole one.
+func (t Transport) preview(values []string) string {
+	value := t.Redact(strings.Join(values, ", "))
+	if len(value) > debugHeaderValueLimit {
+		return strings.ToValidUTF8(value[:debugHeaderValueLimit], "") + "…"
 	}
-	return false
+	return value
 }
 
 func sortedDebugHeaderNames(h http.Header, callerHeader string, substitutions http.Header) []string {
@@ -111,12 +111,15 @@ func sortedDebugHeaderNames(h http.Header, callerHeader string, substitutions ht
 	return names
 }
 
+// importantDebugHeader keeps key diagnostics when the field limit is reached.
+// It affects ordering only, never whether a value is shown.
 func importantDebugHeader(name string) bool {
 	switch name {
-	case "Authorization", "X-Api-Key", "X-Goog-Api-Key", "X-Opencode-Session", "Www-Authenticate":
+	case "Authorization", "X-Api-Key", "X-Goog-Api-Key", "X-Opencode-Session", "Www-Authenticate",
+		"Content-Type", "Content-Encoding", "Accept", "Accept-Encoding", "User-Agent", "X-Opencode-Client":
 		return true
 	}
-	return safeDebugHeaderValue(name)
+	return false
 }
 
 func nonEmptyHeaderValue(value string) bool { return strings.TrimSpace(value) != "" }

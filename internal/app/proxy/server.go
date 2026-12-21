@@ -19,6 +19,7 @@ import (
 
 	"github.com/term-llm/term-llm/internal/app/proxy/adminauth"
 	"github.com/term-llm/term-llm/internal/app/proxy/copybuf"
+	"github.com/term-llm/term-llm/internal/app/proxy/debugheaders"
 	"github.com/term-llm/term-llm/internal/app/proxy/exchange"
 	"github.com/term-llm/term-llm/internal/app/proxy/forwardhttp"
 	"github.com/term-llm/term-llm/internal/app/proxy/grantscope"
@@ -54,6 +55,7 @@ type Service struct {
 	payloadDebug      *payloadDebugger
 	debugMu           sync.Mutex // guards lazy capture initialization and shutdown
 	debugClosing      bool
+	debugNames        *debugheaders.NameStore // header names hidden in captures
 	closeOnce         sync.Once
 	closeErr          error
 	mu                sync.RWMutex
@@ -143,6 +145,7 @@ func Open(opts Options) (*Service, error) {
 	if err = s.openMCP(); err != nil {
 		return nil, errors.Join(err, st.close())
 	}
+	s.debugNames = debugheaders.OpenNames(filepath.Join(opts.StateDir, "debug-hidden-headers"))
 	s.payloadDebug, err = openPayloadDebugger(opts)
 	if err != nil {
 		s.Close()

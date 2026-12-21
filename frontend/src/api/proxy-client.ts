@@ -794,6 +794,9 @@ export interface ProxyDebugState {
   enabled: boolean;
   directory: string;
   preview_limit_bytes?: number;
+  /** Header-name patterns whose values are hidden in new captures. */
+  hidden_headers?: string[];
+  default_hidden_headers?: string[];
   max_bytes_per_stream?: number;
   max_total_bytes?: number;
   remaining_bytes?: number;
@@ -1174,6 +1177,9 @@ export class ProxyClient {
       enabled,
       ...(enabled ? { acknowledge_sensitive: true } : {}),
     });
+  }
+  setDebugHiddenHeaders(patterns: string[]): Promise<ProxyDebugState> {
+    return this.request('debug', 'POST', { hidden_headers: patterns });
   }
   debugCaptures(): Promise<{ captures: ProxyDebugCapture[] | null; limit?: number }> {
     return this.request('debug/captures?limit=50');

@@ -755,7 +755,7 @@ func TestCmdStatsOpensModalWithTotalsAndCompactions(t *testing.T) {
 	m.sess = &session.Session{ID: "s1", UserTurns: 2, LLMTurns: 3, CompactionCount: 3, CompactionSeq: 25}
 	m.stats = ui.NewSessionStats()
 	m.stats.SeedTotals(1000, 500, 100, 50, 4, 3)
-	m.stats.AddCompactionUsage(484, 1200, 200000, 0)
+	m.stats.AddCompactionUsage(core.Usage{InputTokens: 484, OutputTokens: 1200, CachedInputTokens: 200000, CacheWriteTokens: 0})
 	m.messages = []session.Message{
 		{Role: core.RoleUser, TextContent: "hello"},
 		{Role: core.RoleAssistant, TextContent: "hi"},

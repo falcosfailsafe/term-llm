@@ -34,9 +34,24 @@ func newClaudeContinuationHarness(t *testing.T, sessionID string) *claudeContinu
 
 func (h *claudeContinuationHarness) turn(t *testing.T, messages ...core.Message) {
 	t.Helper()
+	h.request(t, core.Request{Messages: messages})
+}
+
+// turnWithContext sends request-only context the way the engine does: merged
+// into Messages, and kept apart from the durable transcript.
+func (h *claudeContinuationHarness) turnWithContext(t *testing.T, turnContext []core.Message, messages ...core.Message) {
+	t.Helper()
+	h.request(t, core.Request{
+		Messages:             core.WithTurnContext(messages, turnContext),
+		ProviderConversation: &core.ProviderConversation{Messages: messages, TurnContext: turnContext},
+	})
+}
+
+func (h *claudeContinuationHarness) request(t *testing.T, req core.Request) {
+	t.Helper()
 	h.args = nil
 	h.stdin = ""
-	stream, err := h.provider.Stream(context.Background(), core.Request{Messages: messages})
+	stream, err := h.provider.Stream(context.Background(), req)
 	if err != nil {
 		t.Fatalf("Stream: %v", err)
 	}
@@ -126,6 +141,65 @@ func TestClaudeBinResumeSendsOnlyNewUserTurns(t *testing.T) {
 		if strings.Contains(h.stdin, banned) {
 			t.Fatalf("third turn stdin replayed %q into the resumed session:\n%s", banned, h.stdin)
 		}
+	}
+}
+
+// The live script roster is regenerated for every request and never stored.
+// Counting it in the resume boundary made each later turn look like a history
+// rewrite, so the whole transcript was replayed until it exceeded the context
+// window.
+func TestClaudeBinResumeIgnoresRequestOnlyContext(t *testing.T) {
+	roster := func(status string) []core.Message {
+		return core.CodeModeRosterMessage([]core.CodeModeCellSummary{{CellID: "cell-1", Status: status}})
+	}
+	h := newClaudeContinuationHarness(t, "session-roster")
+	transcript := []core.Message{core.SystemText("be helpful"), core.UserText("turn one")}
+	h.turnWithContext(t, roster("running"), transcript...)
+	if text := h.inputText(t); !strings.Contains(text, "cell-1 running") {
+		t.Fatalf("first turn lost the roster: %q", text)
+	}
+
+	for _, tc := range []struct {
+		name    string
+		context []core.Message
+		want    string
+	}{
+		{name: "changed", context: roster("completed"), want: "cell-1 completed"},
+		{name: "gone"},
+		{name: "back", context: roster("running"), want: "cell-1 running"},
+	} {
+		prompt := "turn after roster " + tc.name
+		transcript = append(transcript, core.AssistantText("earlier answer"), core.UserText(prompt))
+		// A restart between turns must not matter either.
+		state, ok := h.provider.ExportProviderState()
+		if !ok {
+			t.Fatalf("%s: no native state to resume", tc.name)
+		}
+		h.provider.ResetConversation()
+		if err := h.provider.ImportProviderState(state); err != nil {
+			t.Fatal(err)
+		}
+		h.turnWithContext(t, tc.context, transcript...)
+		if !h.resumed() {
+			t.Fatalf("%s: turn did not resume: %q", tc.name, h.args)
+		}
+		text := h.inputText(t)
+		if !strings.HasSuffix(text, prompt) || !strings.Contains(text, tc.want) {
+			t.Fatalf("%s: stdin = %q, want %q and the current roster %q", tc.name, text, prompt, tc.want)
+		}
+		if tc.want == "" && text != prompt {
+			t.Fatalf("%s: stdin = %q, want only %q", tc.name, text, prompt)
+		}
+		if strings.Contains(text, "turn one") || strings.Contains(text, "earlier answer") {
+			t.Fatalf("%s: replayed history: %q", tc.name, text)
+		}
+	}
+
+	transcript[1] = core.UserText("rewritten turn one")
+	transcript = append(transcript, core.AssistantText("answer"), core.UserText("after rewrite"))
+	h.turnWithContext(t, roster("running"), transcript...)
+	if h.resumed() || !strings.Contains(h.inputText(t), "rewritten turn one") {
+		t.Fatalf("rewritten history resumed the stale session: %q", h.args)
 	}
 }
 

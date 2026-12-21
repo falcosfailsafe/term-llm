@@ -37,7 +37,6 @@ func (c *compactionUsageCollector) merge(stats *ui.SessionStats) {
 	c.usages = nil
 	c.mu.Unlock()
 	for _, entry := range usages {
-		u := entry.usage
-		stats.AddCompactionUsageForModel(entry.model, u.InputTokens, u.OutputTokens, u.CachedInputTokens, u.CacheWriteTokens)
+		stats.AddCompactionUsageForModel(entry.model, entry.usage)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,14 +25,7 @@ var errInvalidDebugManifest = errors.New("capture manifest is incomplete or exce
 var errUnsafeDebugFile = errors.New("debug archive must contain private non-symlink directories and regular files")
 var debugFiles = []string{"manifest.json", "request.body", "response.body", "websocket-client.frames", "websocket-server.frames", debugheaders.Request, debugheaders.UpstreamRequest, debugheaders.UpstreamResponse}
 
-func allowedDebugFile(name string) bool {
-	for _, file := range debugFiles {
-		if file == name {
-			return true
-		}
-	}
-	return false
-}
+func allowedDebugFile(name string) bool { return slices.Contains(debugFiles, name) }
 
 func (s *Service) payloadDebugAPI(w http.ResponseWriter, r *http.Request, path string) bool {
 	if path != "debug" && !strings.HasPrefix(path, "debug/") {
@@ -42,14 +36,25 @@ func (s *Service) payloadDebugAPI(w http.ResponseWriter, r *http.Request, path s
 		case http.MethodGet:
 		case http.MethodPost:
 			var in struct {
-				Enabled              *bool `json:"enabled"`
-				AcknowledgeSensitive bool  `json:"acknowledge_sensitive"`
+				Enabled              *bool    `json:"enabled"`
+				AcknowledgeSensitive bool     `json:"acknowledge_sensitive"`
+				HiddenHeaders        []string `json:"hidden_headers"`
 			}
 			if !readJSON(w, r, &in) {
 				return true
 			}
-			if in.Enabled == nil || (*in.Enabled && !in.AcknowledgeSensitive) {
-				fail(w, 400, "Enabling capture requires enabled and acknowledge_sensitive: true; bodies may contain secrets")
+			if in.HiddenHeaders != nil && in.Enabled == nil {
+				if err := s.debugNames.Save(in.HiddenHeaders); errors.Is(err, debugheaders.ErrNotSaved) {
+					fail(w, 409, err.Error())
+					return true
+				} else if err != nil {
+					fail(w, 400, err.Error())
+					return true
+				}
+				break
+			}
+			if in.Enabled == nil || in.HiddenHeaders != nil || (*in.Enabled && !in.AcknowledgeSensitive) {
+				fail(w, 400, "Send hidden_headers alone, or enabled; enabling also requires acknowledge_sensitive: true because bodies may contain secrets")
 				return true
 			}
 			if err := s.setPayloadDebugEnabled(*in.Enabled); err != nil {

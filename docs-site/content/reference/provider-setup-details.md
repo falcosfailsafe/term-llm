@@ -411,7 +411,7 @@ providers:
       claude-haiku-4-5: arn:aws:bedrock:us-west-2:123456789:application-inference-profile/ghi789
 ```
 
-With this config, `--provider bedrock:claude-opus-4-6-1m-thinking` strips the suffixes, resolves `claude-opus-4-6` through `model_map` to the ARN, and enables adaptive thinking + 1M context.
+With this config, `--provider bedrock:claude-opus-4-6-1m-thinking` strips the suffixes, resolves `claude-opus-4-6` through `model_map` to the ARN, and enables adaptive thinking. `-1m` is kept for existing configs; Claude 4.6 and newer have 1M context without it, and older models stay at 200K.
 
 **Examples of built-in friendly-name translations** (AWS availability and access are account/region-specific):
 
@@ -595,6 +595,8 @@ providers:
 - Works immediately if Claude Code is installed and logged in
 
 **If Claude Code appears stuck:** `claude-bin` allows two minutes after launch for the first model response event, thinking activity, compaction, tool call, or final result. Initialization and retry notices alone don't count. A stalled startup stops that subprocess and reports the last event and MCP handshake stage without replaying the prompt. This limit doesn't apply to an ongoing response, a running tool, or an approval wait. For a web service, `term-llm service logs web` shows startup stalls and cancellations with elapsed time, process ID, prompt delivery, and protocol milestones, without copying prompt or response contents into those diagnostics.
+
+**Very long conversations:** term-llm normally resumes Claude Code's own session and sends only new messages. When that session can't be resumed, it has to send the saved conversation again. If that would fill more than about half the context window, or Claude answers "Prompt is too long", term-llm continues from a condensed transcript and shows a warning. This doesn't call a model. Recent messages stay as they are; older tool results are shortened, then dropped, while your messages and the assistant's replies are kept as fully as space allows. Your full history stays saved, and the agent can look up earlier messages with `session_search` and `session_read` if it has those tools, just as after `/compact`. If Claude still rejects the request, term-llm retries with half the size, up to three condensed attempts. It never retries a turn that already produced output or ran a tool.
 
 OpenAI-compatible providers support two URL options:
 - `base_url`: Base URL (e.g., `https://api.cerebras.ai/v1`) - `/chat/completions` is appended automatically

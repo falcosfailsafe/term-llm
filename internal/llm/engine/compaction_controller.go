@@ -31,6 +31,7 @@ type runCompactionController struct {
 	lifecycle compactionLifecycle
 
 	reactiveDone      bool
+	condenseAttempts  int
 	softInjected      bool
 	softActive        bool
 	softUsage         core.Usage

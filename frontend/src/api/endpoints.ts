@@ -159,6 +159,13 @@ import type {
 } from '../domain/types';
 import type { MentionSearchResponse } from '../domain/completions';
 
+/** A chat's Claude prompt cache lifetime, as shown by /cache. */
+export interface PromptCacheStatus {
+  mode: string;
+  active: string;
+  message: string;
+}
+
 export interface ApprovalPolicyResponse {
   default_mode: ApprovalMode;
   requested_mode: ApprovalMode;
@@ -726,6 +733,10 @@ export const endpoints = (api: APIClient) => ({
     api.get<ApprovalPolicyResponse>(`/v1/sessions/${encoded(id)}/runtime/approvals`),
   setApprovalMode: (id: string, mode: ApprovalMode) =>
     api.post<ApprovalPolicyResponse>(`/v1/sessions/${encoded(id)}/runtime/approvals`, { mode }),
+  promptCache: (id: string, mode = '') =>
+    mode
+      ? api.post<PromptCacheStatus>(`/v1/sessions/${encoded(id)}/runtime/cache`, { mode })
+      : api.get<PromptCacheStatus>(`/v1/sessions/${encoded(id)}/runtime/cache`),
   mutateTranscript: (id: string, operation: 'undo' | 'redo', body: unknown) =>
     api.post<Record<string, unknown>>(`/v1/sessions/${encoded(id)}/runtime/${operation}`, body),
   goal: (id: string, body: Goal | { action: string }) =>

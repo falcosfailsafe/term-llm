@@ -11,6 +11,34 @@ import (
 	"github.com/term-llm/term-llm/internal/runtimeoutput"
 )
 
+// claudeStableMessages returns the durable transcript that resume boundaries are
+// measured against. req.Messages also carries request-only context, such as the
+// live script roster, that moves or disappears next turn. Counting it made every
+// later turn look like a history rewrite and replay the whole transcript.
+func claudeStableMessages(req core.Request) []core.Message {
+	if req.ProviderConversation != nil {
+		return req.ProviderConversation.Messages
+	}
+	return req.Messages
+}
+
+// messagesForClaudeTurn returns what this turn must send: only messages the
+// resumed session has not seen, plus the current request-only context.
+func (p *ClaudeBinProvider) messagesForClaudeTurn(req core.Request) []core.Message {
+	stable := claudeStableMessages(req)
+	if req.Ephemeral || p.sessionID == "" || p.messagesSent <= 0 || p.messagesSent >= len(stable) {
+		return req.Messages
+	}
+	messages := stable[p.messagesSent:]
+	if delivery := claudeResumeDelivery(messages); len(delivery) > 0 {
+		messages = delivery
+	}
+	if req.ProviderConversation != nil {
+		messages = core.WithTurnContext(messages, req.ProviderConversation.TurnContext)
+	}
+	return messages
+}
+
 func (p *ClaudeBinProvider) recordTurnBoundary(req core.Request, resumedSessionID string, err error) {
 	// An API-error result still acknowledges the input and may follow committed
 	// MCP tools. Save that boundary for explicit continuation, never replay the
@@ -21,8 +49,8 @@ func (p *ClaudeBinProvider) recordTurnBoundary(req core.Request, resumedSessionI
 		// Resuming it can never succeed: every later turn, however short, re-sends
 		// the same oversized context and fails again, and Claude Code cannot
 		// natively compact a single oversized exchange. Drop it so the next turn
-		// or a manual compaction starts from term-llm's durable transcript.
-		// This runs only after Stream's truncated-tool-result retries also failed.
+		// (or the engine's condensed retry, or a manual compaction) starts from
+		// term-llm's durable transcript.
 		// Trade-off: a healthy session that overflowed only because of one huge
 		// new input is dropped too; the durable transcript loses nothing.
 		runtimeoutput.Warn("claude-bin prompt too long; discarding native session so it is not resumed",
@@ -45,8 +73,9 @@ func (p *ClaudeBinProvider) recordTurnBoundary(req core.Request, resumedSessionI
 	// continuation. Ephemeral requests are isolated and must not alter resume
 	// accounting.
 	if !req.Ephemeral && accepted {
-		p.messagesSent = len(req.Messages)
-		p.transcriptDigest = claudeTranscriptDigest(req.Messages, p.messagesSent)
+		stable := claudeStableMessages(req)
+		p.messagesSent = len(stable)
+		p.transcriptDigest = claudeTranscriptDigest(stable, p.messagesSent)
 		// A branch owns the session Claude Code reported back to it. Continuing
 		// to pass --fork-session would branch again on every later turn, leaving
 		// an orphan session per exchange and no accumulating session for a

@@ -186,6 +186,7 @@ One line per root-module package, generated from package doc comments by `make d
 - `internal/llm/core/stream` — provides import-cycle-free event stream, SSE decoding, and typed stream error helpers shared by provider implementations.
 - `internal/llm/debug` — provides the scripted debug provider, structured logs and diagnostics sinks.
 - `internal/llm/engine` — runs the LLM turn loop: steering, compaction, tool execution and turn limits.
+- `internal/llm/excerpt` — shortens conversation history to a size budget without a model.
 - `internal/llm/factory` — concrete inference constructors.
 - `internal/llm/filemime` — canonicalizes upload media types and defines accepted file MIME types.
 - `internal/llm/mockprovider` — provides a scripted provider for engine tests with recorded requests.
@@ -228,6 +229,7 @@ One line per root-module package, generated from package doc comments by `make d
 - `internal/procutil` — owns child-process lifetime, bounded output capture, shell environment rendering, and Unix tagged-descendant cleanup.
 - `internal/project` — resolves canonical project identity and assigns sessions to projects.
 - `internal/prompt` — builds system and user prompts for ask, edit, suggest, help and goal flows.
+- `internal/promptcache` — applies each chat's prompt cache lifetime and backs the /cache command.
 - `internal/providerhttp` — owns shared provider HTTP requests, status errors and Retry-After parsing.
 - `internal/providerspec` — owns declarative metadata for inference provider types.
 - `internal/proxyclient` — tracks explicit, endpoint-bound delegated proxy credentials for native clients.
@@ -258,7 +260,9 @@ One line per root-module package, generated from package doc comments by `make d
 - `internal/session/compactiondb` — handles the SQLite boundary between archived and in-flight messages.
 - `internal/session/countdb` — owns the triggers that maintain sessions.message_count.
 - `internal/session/modelevidence` — owns SQL for a session's observed model selection and context window.
+- `internal/session/modelusagedb` — owns the per-model session usage table and its SQL.
 - `internal/session/notificationdb` — implements durable logical-turn ownership and fenced notification delivery on the session SQLite transaction.
+- `internal/session/promptcachedb` — owns each session's prompt cache lifetime setting and the request times that drive its automatic mode.
 - `internal/session/promptnav` — reads bounded pages of visible user prompts and individual turns.
 - `internal/session/recall` — provides bounded, read-only views of a saved conversation and (on explicitly trusted personal hosts) other conversations with the same agent.
 - `internal/session/searchindex` — owns the frozen visible-message predicate and covering index for session search.

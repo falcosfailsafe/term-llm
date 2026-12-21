@@ -64,10 +64,11 @@ type StreamEvent struct {
 	Guardian tools.GuardianEvent
 
 	// Usage/stats (for StreamEventUsage)
-	InputTokens  int
-	OutputTokens int
-	CachedTokens int
-	WriteTokens  int
+	InputTokens   int
+	OutputTokens  int
+	CachedTokens  int
+	WriteTokens   int
+	Write1hTokens int // Part of WriteTokens billed at the one-hour cache rate
 
 	// Phase/retry (for StreamEventPhase, StreamEventRetry)
 	Phase        string
@@ -166,13 +167,14 @@ func GuardianReviewEvent(event tools.GuardianEvent) StreamEvent {
 }
 
 // UsageEvent creates a usage/token update event
-func UsageEvent(input, output, cached, cacheWrite int) StreamEvent {
+func UsageEvent(u core.Usage) StreamEvent {
 	return StreamEvent{
-		Type:         StreamEventUsage,
-		InputTokens:  input,
-		OutputTokens: output,
-		CachedTokens: cached,
-		WriteTokens:  cacheWrite,
+		Type:          StreamEventUsage,
+		InputTokens:   u.InputTokens,
+		OutputTokens:  u.OutputTokens,
+		CachedTokens:  u.CachedInputTokens,
+		WriteTokens:   u.CacheWriteTokens,
+		Write1hTokens: u.CacheWrite1hTokens,
 	}
 }
 

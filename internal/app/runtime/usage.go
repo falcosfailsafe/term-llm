@@ -14,11 +14,7 @@ func RecordStoreModelUsage(ctx context.Context, store session.Store, sessionID, 
 	if store == nil || strings.TrimSpace(sessionID) == "" || u.BillableCountersZero() {
 		return
 	}
-	_ = store.RecordModelUsage(ctx, sessionID, session.ModelUsage{
-		Model: model, Kind: kind, InputTokens: u.InputTokens, OutputTokens: u.OutputTokens,
-		CachedInputTokens: u.CachedInputTokens, CacheWriteTokens: u.CacheWriteTokens,
-		LLMTurns: llmTurns, ToolCalls: toolCalls,
-	})
+	_ = store.RecordModelUsage(ctx, sessionID, session.NewModelUsage(model, kind, u, llmTurns, toolCalls))
 }
 
 // RecordStoreTurnUsage advances aggregate turn metrics and attributes the same

@@ -108,10 +108,7 @@ func (e *Engine) runSimpleScratchpad(ctx context.Context, req core.Request, send
 				}
 			case core.EventUsage:
 				if event.Use != nil {
-					metrics.InputTokens += event.Use.InputTokens
-					metrics.OutputTokens += event.Use.OutputTokens
-					metrics.CachedInputTokens += event.Use.CachedInputTokens
-					metrics.CacheWriteTokens += event.Use.CacheWriteTokens
+					metrics.AddUsage(*event.Use)
 				}
 				scratchpadHasDiscardableOutput = true
 				if err := send.Send(event); err != nil {

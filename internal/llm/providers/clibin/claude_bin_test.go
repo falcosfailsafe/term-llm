@@ -1473,7 +1473,7 @@ func TestIsPromptTooLong(t *testing.T) {
 
 func TestTruncateToolResultsAt(t *testing.T) {
 	shortContent := "short result"
-	longContent := strings.Repeat("x", maxToolResultCharsOnRetry+1000)
+	longContent := strings.Repeat("x", claudeStandaloneToolResultChars+1000)
 
 	messages := []core.Message{
 		{
@@ -1505,7 +1505,7 @@ func TestTruncateToolResultsAt(t *testing.T) {
 		},
 	}
 
-	truncated := truncateToolResultsAt(messages, maxToolResultCharsOnRetry)
+	truncated := truncateToolResultsAt(messages, claudeStandaloneToolResultChars)
 
 	// Should not modify original
 	if messages[1].Parts[1].ToolResult.Content != longContent {
@@ -1530,7 +1530,7 @@ func TestTruncateToolResultsAt(t *testing.T) {
 	if !strings.Contains(got, "[Truncated: showing first") {
 		t.Fatalf("truncation notice missing from result: %s", got[len(got)-80:])
 	}
-	expectedPrefix := longContent[:maxToolResultCharsOnRetry]
+	expectedPrefix := longContent[:claudeStandaloneToolResultChars]
 	if !strings.HasPrefix(got, expectedPrefix) {
 		t.Fatal("truncated result does not start with expected prefix")
 	}
@@ -1541,7 +1541,7 @@ func TestTruncateToolResults_NoToolResults(t *testing.T) {
 		{Role: core.RoleUser, Parts: []core.Part{{Type: core.PartText, Text: "hello"}}},
 		{Role: core.RoleAssistant, Parts: []core.Part{{Type: core.PartText, Text: "hi"}}},
 	}
-	truncated := truncateToolResultsAt(messages, maxToolResultCharsOnRetry)
+	truncated := truncateToolResultsAt(messages, claudeStandaloneToolResultChars)
 	if len(truncated) != 2 {
 		t.Fatalf("expected 2 messages, got %d", len(truncated))
 	}

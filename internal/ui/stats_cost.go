@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/usage"
 )
 
@@ -62,10 +63,10 @@ func PriceUsageCalls(calls []UsageCall, fallbackModel string) SessionStatsCostEs
 // reports a floor: the per-request long-context tiers that a session may have
 // paid cannot be reconstructed from a total, and applying them to the total
 // would overstate every tiered model by its multiple.
-func PriceAggregateUsage(model string, input, output, cacheRead, cacheWrite int) SessionStatsCostEstimate {
+func PriceAggregateUsage(model string, u core.Usage) SessionStatsCostEstimate {
 	return priceUsageCalls([]UsageCall{{
-		Model: model, InputTokens: input, OutputTokens: output,
-		CachedInputTokens: cacheRead, CacheWriteTokens: cacheWrite,
+		Model: model, InputTokens: u.InputTokens, OutputTokens: u.OutputTokens,
+		CachedInputTokens: u.CachedInputTokens, CacheWriteTokens: u.CacheWriteTokens, CacheWrite1hTokens: u.CacheWrite1hTokens,
 	}}, "", true)
 }
 
@@ -84,13 +85,14 @@ func priceUsageCalls(calls []UsageCall, fallbackModel string, aggregated bool) S
 			continue
 		}
 		cost, err := fetcher.CalculateCostLocal(usage.UsageEntry{
-			Model:            model,
-			InputTokens:      call.InputTokens,
-			OutputTokens:     call.OutputTokens,
-			CacheReadTokens:  call.CachedInputTokens,
-			CacheWriteTokens: call.CacheWriteTokens,
-			Provider:         usage.ProviderTermLLM,
-			PreAggregated:    aggregated,
+			Model:              model,
+			InputTokens:        call.InputTokens,
+			OutputTokens:       call.OutputTokens,
+			CacheReadTokens:    call.CachedInputTokens,
+			CacheWriteTokens:   call.CacheWriteTokens,
+			CacheWrite1hTokens: call.CacheWrite1hTokens,
+			Provider:           usage.ProviderTermLLM,
+			PreAggregated:      aggregated,
 		})
 		if err != nil {
 			estimate.Unpriced++

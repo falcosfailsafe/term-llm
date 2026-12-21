@@ -226,6 +226,7 @@ var keySpecs = []KeySpec{
 	{Path: "credentials_dir", Default: "", HasDefault: true, Description: "Native ChatGPT/Grok/Copilot OAuth directory; TERM_LLM_CREDENTIALS_DIR overrides; empty uses the config directory", ShowInConfig: true, ResetTemplate: true},
 	def("provider_discovery", ProviderDiscoveryAuto),
 	def("auto_compact", DefaultAutoCompact),
+	def("prompt_cache", PromptCacheAuto, described("Default Claude prompt cache lifetime for chats: auto, 5m, or 1h; /cache changes one chat")),
 	def("memory.secrets.disable", []string{}, described("Built-in memory secret detector names to disable; all disables every built-in")),
 	def("memory.secrets.patterns", []string{}, sensitive(), redactExplicit(), described("Additional RE2 secret patterns; matched spans are redacted")),
 	def("memory.exclude_paths", []string{}, described("Fragment path globs excluded from automated memory processing")),

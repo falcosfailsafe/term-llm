@@ -24,6 +24,7 @@ type loggingStream struct {
 	totalOutput     int
 	totalCacheRead  int
 	totalCacheWrite int
+	cacheWrite1h    int
 	logged          bool
 }
 
@@ -39,6 +40,7 @@ func (s *loggingStream) Recv() (core.Event, error) {
 				s.totalOutput += event.Use.OutputTokens
 				s.totalCacheRead += event.Use.CachedInputTokens
 				s.totalCacheWrite += event.Use.CacheWriteTokens
+				s.cacheWrite1h += event.Use.CacheWrite1hTokens
 				s.mu.Unlock()
 			}
 		case core.EventDone:
@@ -84,6 +86,7 @@ func (s *loggingStream) flushLocked() {
 		OutputTokens:        s.totalOutput,
 		CacheReadTokens:     s.totalCacheRead,
 		CacheWriteTokens:    s.totalCacheWrite,
+		CacheWrite1hTokens:  s.cacheWrite1h,
 		TrackedExternallyBy: s.trackedExternal,
 	})
 }

@@ -6,10 +6,6 @@
     "accept": [
       "application/json"
     ],
-    "anthropic-beta": [
-      "web-search-2025-03-05",
-      "web-fetch-2025-09-10"
-    ],
     "anthropic-version": [
       "2023-06-01"
     ],

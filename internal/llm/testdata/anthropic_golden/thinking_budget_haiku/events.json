@@ -113,6 +113,11 @@
       "text": " = 391"
     },
     {
+      "type": "reasoning_delta",
+      "reasoning_kind": "encrypted",
+      "encrypted": "term-llm.anthropic.blocks.v1:{\"blocks\":[{\"type\":\"thinking\",\"thinking\":\"17 * 23 = ?\\n\\nI can calculate this:\\n17 * 23 = 17 * (20 + 3)\\n= 17 * 20 + 17 * 3\\n= 340 + 51\\n= 391\",\"signature\":\"EvkCCrgBCBIYAipAYyZBmHtUgAyHIX+3qGEE/Gad2llzYQgJyq1SoDPqr7QZbAuZVLXPx1Xa2A45UPiZcvEL93ApgvXtC4PI0lxArjIZY2xhdWRlLWhhaWt1LTQtNS0yMDI1MTAwMTgAQgh0aGlua2luZ1okMWY1ZjQ2NGMtYjFmYi00MzkyLTgzZDQtYjI4ZjMxMWIyZmI1mgEbChljbGF1ZGUtaGFpa3UtNC01LTIwMjUxMDAxqAH6qLHWBhIM7LSL4JAkYhi3YH/jGgzHfLg3fXLXKslHi/MiMCMgJuTvEB19XSX+FcTje+6FQLbFsp5oi1pw/7f3FI5Tryga7RrRzsuv8QoNISyLFSpu27SN01itcqy5Vk4nv72JJc8sQe/xqSbrm1zfWV3hJySrRPY4UySX+3Hn3TRMiykHzKQdQ46PMtngjmDbqym9pgs+3TyWutR8AFVOaE1kT+zOsnkHvYPyiecq36Ru63y/yTQTP4kspn/V2Cxv5vkYAQ==\"},{\"type\":\"text\",\"text_bytes\":14}]}"
+    },
+    {
       "type": "usage",
       "usage": {
         "InputTokens": 46,

@@ -86,6 +86,11 @@ func (s *serveServer) routeSessionRuntime(w http.ResponseWriter, r *http.Request
 		return true
 	}
 
+	if suffix == "runtime/cache" {
+		s.handleSessionPromptCache(w, r, sessionID)
+		return true
+	}
+
 	if suffix == "runtime/compact" {
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", "POST")

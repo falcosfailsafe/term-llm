@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/term-llm/term-llm/internal/llm/core"
@@ -83,7 +84,8 @@ func TestCodeCellIDMigrationFromV81(t *testing.T) {
 	original := migrations
 	t.Cleanup(func() { migrations = original })
 	migrations = append([]migration(nil), original...)
-	migrations[len(migrations)-1].up = func(db schemaExecutor) error {
+	v82 := slices.IndexFunc(migrations, func(m migration) bool { return m.version == 82 })
+	migrations[v82].up = func(db schemaExecutor) error {
 		if err := codecelldb.MigrateV82(db); err != nil {
 			return err
 		}

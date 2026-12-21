@@ -368,6 +368,13 @@ type Usage struct {
 	OutputTokens      int
 	CachedInputTokens int // Tokens read from cache (additive with InputTokens, NOT a subset)
 	CacheWriteTokens  int // Tokens written to cache (cache_creation_input_tokens)
+	// CacheWrite1hTokens is the part of CacheWriteTokens written to a one-hour
+	// cache, which costs more than the default five-minute one.
+	CacheWrite1hTokens int `json:",omitempty"`
+	// ContextTokens is set when the counters above cover several model calls
+	// made by the provider, so their sum overstates the context. It describes
+	// one response, so Add ignores it; read it through ContextBaseline.
+	ContextTokens int `json:",omitempty"`
 
 	// ProviderRawInputTokens is the provider-reported input/prompt token count
 	// before term-llm normalization. For OpenAI-family APIs this includes cached
@@ -396,9 +403,19 @@ func (u *Usage) Add(other Usage) {
 	u.OutputTokens += other.OutputTokens
 	u.CachedInputTokens += other.CachedInputTokens
 	u.CacheWriteTokens += other.CacheWriteTokens
+	u.CacheWrite1hTokens += other.CacheWrite1hTokens
 	u.ProviderRawInputTokens += other.ProviderRawInputTokens
 	u.ProviderTotalTokens += other.ProviderTotalTokens
 	u.ReasoningTokens += other.ReasoningTokens
+}
+
+// ContextBaseline returns how much context is occupied after this response:
+// its prompt plus its output.
+func (u Usage) ContextBaseline() int {
+	if u.ContextTokens > 0 {
+		return u.ContextTokens
+	}
+	return u.InputTokens + u.CachedInputTokens + u.CacheWriteTokens + u.OutputTokens
 }
 
 // IsZero reports whether no token usage was reported.
@@ -462,6 +479,13 @@ func SystemText(text string) Message {
 		Role:  RoleSystem,
 		Parts: []Part{{Type: PartText, Text: text}},
 	}
+}
+
+// DeveloperText builds a developer instruction that applies from its position in
+// the conversation on. Unlike SystemText it doesn't change the system prompt,
+// which would restart the prompt cache and invalidate earlier Claude thinking.
+func DeveloperText(text string) Message {
+	return Message{Role: RoleDeveloper, Parts: []Part{{Type: PartText, Text: text}}}
 }
 
 func UserText(text string) Message {

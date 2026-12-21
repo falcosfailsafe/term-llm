@@ -135,26 +135,15 @@ func (m *Model) handleStreamUsage(msg streamEventMsg, ev ui.StreamEvent, state *
 	if m.stats != nil {
 		m.stats.GenerationEnd()
 	}
-	inputTokens := ev.InputTokens
-	outputTokens := ev.OutputTokens
-	cachedTokens := ev.CachedTokens
-	writeTokens := ev.WriteTokens
-	if inputTokens < 0 {
-		inputTokens = 0
-	}
-	if outputTokens < 0 {
-		outputTokens = 0
-	}
-	if cachedTokens < 0 {
-		cachedTokens = 0
-	}
-	if writeTokens < 0 {
-		writeTokens = 0
-	}
+	inputTokens, outputTokens := max(0, ev.InputTokens), max(0, ev.OutputTokens)
+	cachedTokens, writeTokens := max(0, ev.CachedTokens), max(0, ev.WriteTokens)
 	if m.stats != nil {
 		// Even an all-zero terminal usage event consumes pending request
 		// timing; SessionStats intentionally does not count it as a call.
-		m.stats.AddUsage(inputTokens, outputTokens, cachedTokens, writeTokens)
+		m.stats.AddRequestUsage(core.Usage{
+			InputTokens: inputTokens, OutputTokens: outputTokens, CachedInputTokens: cachedTokens,
+			CacheWriteTokens: writeTokens, CacheWrite1hTokens: min(max(0, ev.Write1hTokens), writeTokens),
+		})
 	}
 	if inputTokens > 0 || outputTokens > 0 || cachedTokens > 0 || writeTokens > 0 {
 		if !m.attemptUsageCommitted {

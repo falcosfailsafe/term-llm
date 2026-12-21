@@ -63,18 +63,8 @@ type modelUsageTiming struct {
 // store. Callers hold the turn's clock until it does: a slice of time that is
 // consumed but never written cannot be recovered from anywhere.
 func (rt *serveRuntime) recordDurableModelUsageTimed(ctx context.Context, sessionID, model string, kind session.ModelUsageKind, u core.Usage, llmTurns, toolCalls int, timing modelUsageTiming) bool {
-	entry := session.ModelUsage{
-		Model:             model,
-		Kind:              kind,
-		InputTokens:       u.InputTokens,
-		OutputTokens:      u.OutputTokens,
-		CachedInputTokens: u.CachedInputTokens,
-		CacheWriteTokens:  u.CacheWriteTokens,
-		LLMTurns:          llmTurns,
-		ToolCalls:         toolCalls,
-		LLMMS:             timing.LLMMS,
-		ToolMS:            timing.ToolMS,
-	}
+	entry := session.NewModelUsage(model, kind, u, llmTurns, toolCalls)
+	entry.LLMMS, entry.ToolMS = timing.LLMMS, timing.ToolMS
 	// A turn that reported no tokens but spent time still belongs to a model:
 	// dropping it would strand that slice of the clock on the next turn, which
 	// may be a different model entirely.
@@ -315,7 +305,7 @@ func (rt *serveRuntime) recordStatsEvent(e core.Event) {
 		s.GenerationEnd()
 		if e.Use != nil {
 			u := *e.Use
-			s.AddUsage(u.InputTokens, u.OutputTokens, u.CachedInputTokens, u.CacheWriteTokens)
+			s.AddRequestUsage(u)
 			if !a.committed && !u.BillableCountersZero() {
 				a.attempt.Add(u)
 				a.attemptCalls++
@@ -343,7 +333,7 @@ func (rt *serveRuntime) recordHelperStats(kind, model string, u core.Usage) {
 	case "guardian":
 		a.stats.AddGuardianUsageForModel(model, u.InputTokens, u.OutputTokens, u.CachedInputTokens, u.CacheWriteTokens)
 	case "compaction":
-		a.stats.AddCompactionUsageForModel(model, u.InputTokens, u.OutputTokens, u.CachedInputTokens, u.CacheWriteTokens)
+		a.stats.AddCompactionUsageForModel(model, u)
 	case "side_question":
 		a.stats.AddSideQuestionUsageForModel(model, u.InputTokens, u.OutputTokens, u.CachedInputTokens, u.CacheWriteTokens)
 	case "handover", "path_note":
@@ -477,8 +467,22 @@ func (a *modelStatsAccumulator) addUsage(model string, kind session.ModelUsageKi
 	a.kinds[row.Model][kind] = true
 	a.costs[row.Model] = append(a.costs[row.Model], ui.UsageCall{
 		Model: row.Model, InputTokens: u.InputTokens, OutputTokens: u.OutputTokens,
-		CachedInputTokens: u.CachedInputTokens, CacheWriteTokens: u.CacheWriteTokens,
+		CachedInputTokens: u.CachedInputTokens, CacheWriteTokens: u.CacheWriteTokens, CacheWrite1hTokens: u.CacheWrite1hTokens,
 	})
+}
+
+func callUsage(call ui.UsageCall) core.Usage {
+	return core.Usage{
+		InputTokens: call.InputTokens, OutputTokens: call.OutputTokens, CachedInputTokens: call.CachedInputTokens,
+		CacheWriteTokens: call.CacheWriteTokens, CacheWrite1hTokens: call.CacheWrite1hTokens,
+	}
+}
+
+func entryUsage(entry session.ModelUsage) core.Usage {
+	return core.Usage{
+		InputTokens: entry.InputTokens, OutputTokens: entry.OutputTokens, CachedInputTokens: entry.CachedInputTokens,
+		CacheWriteTokens: entry.CacheWriteTokens, CacheWrite1hTokens: entry.CacheWrite1hTokens,
+	}
 }
 
 // modelPricing selects how much truth a cost estimate can carry.
@@ -507,7 +511,11 @@ func (a *modelStatsAccumulator) flush(out *serveStatsResponse, pricing modelPric
 			if pricing == pricingAggregate {
 				// Recorded rows are sums, so they are priced at base rates and
 				// reported as a floor rather than replayed as one huge request.
-				estimate = ui.PriceAggregateUsage(row.Model, row.InputTokens, row.OutputTokens, row.CachedInputTokens, row.CacheWriteTokens)
+				var total core.Usage
+				for _, call := range a.costs[model] {
+					total.Add(callUsage(call))
+				}
+				estimate = ui.PriceAggregateUsage(row.Model, total)
 			} else {
 				estimate = ui.PriceUsageCalls(a.costs[model], "")
 			}
@@ -557,10 +565,7 @@ func appendRuntimeModelStats(out *serveStatsResponse, calls []ui.UsageCall, runs
 	mainModels := map[string]bool{}
 	for _, call := range calls {
 		kind := usageCallKind(call)
-		accumulator.addUsage(call.Model, kind, core.Usage{
-			InputTokens: call.InputTokens, OutputTokens: call.OutputTokens,
-			CachedInputTokens: call.CachedInputTokens, CacheWriteTokens: call.CacheWriteTokens,
-		}, 1)
+		accumulator.addUsage(call.Model, kind, callUsage(call), 1)
 		// The request ledger times each request it observed, so the session's
 		// own model no longer has to report a dash next to its tokens.
 		if call.GenerationTime > 0 {
@@ -621,10 +626,7 @@ func appendDurableModelStats(out *serveStatsResponse, entries []session.ModelUsa
 			*row.ActiveMS += entry.LLMMS + entry.ToolMS
 			*row.ToolMS += entry.ToolMS
 		}
-		accumulator.addUsage(entry.Model, entry.Kind, core.Usage{
-			InputTokens: entry.InputTokens, OutputTokens: entry.OutputTokens,
-			CachedInputTokens: entry.CachedInputTokens, CacheWriteTokens: entry.CacheWriteTokens,
-		}, entry.LLMTurns)
+		accumulator.addUsage(entry.Model, entry.Kind, entryUsage(entry), entry.LLMTurns)
 		attributed.InputTokens += entry.InputTokens
 		attributed.OutputTokens += entry.OutputTokens
 		attributed.CachedInputTokens += entry.CachedInputTokens
@@ -662,8 +664,8 @@ func sessionModelStats(recorded, observed []serveStatsModel) []serveStatsModel {
 // aggregateCost prices summed counters as one estimate for a model. Recorded
 // counters carry no request boundaries, so tiers cannot be reconstructed; an
 // estimate of what was spent still beats no number at all.
-func aggregateCost(model string, m webSessionMetrics) (*float64, bool) {
-	estimate := ui.PriceAggregateUsage(strings.TrimSpace(model), m.InputTokens, m.OutputTokens, m.CachedInputTokens, m.CacheWriteTokens)
+func aggregateCost(model string, u core.Usage) (*float64, bool) {
+	estimate := ui.PriceAggregateUsage(strings.TrimSpace(model), u)
 	if estimate.Priced == 0 {
 		return nil, true
 	}
@@ -696,10 +698,7 @@ type durableCostSplit struct {
 func durableCostFromEntries(entries []session.ModelUsage) durableCostSplit {
 	var split durableCostSplit
 	for _, entry := range entries {
-		cost, partial := aggregateCost(entry.Model, webSessionMetrics{
-			InputTokens: entry.InputTokens, OutputTokens: entry.OutputTokens,
-			CachedInputTokens: entry.CachedInputTokens, CacheWriteTokens: entry.CacheWriteTokens,
-		})
+		cost, partial := aggregateCost(entry.Model, entryUsage(entry))
 		split.Partial = split.Partial || partial
 		if cost == nil {
 			continue
@@ -754,7 +753,7 @@ func appendHelperUsageSections(out *serveStatsResponse, calls []ui.UsageCall) {
 			match := kind == "Private Side-Question Usage" && call.SideQuestion || kind == "Guardian Usage" && call.Guardian || kind == "Compaction Usage" && call.Compaction
 			if match {
 				count++
-				usage.Add(core.Usage{InputTokens: call.InputTokens, OutputTokens: call.OutputTokens, CachedInputTokens: call.CachedInputTokens, CacheWriteTokens: call.CacheWriteTokens})
+				usage.Add(callUsage(call))
 			}
 		}
 		appendUsageSection(out, kind, count, usage)

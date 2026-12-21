@@ -4,11 +4,29 @@ import "strings"
 
 // TurnMetrics contains metrics collected during a turn.
 type TurnMetrics struct {
-	InputTokens       int // Non-cached, non-cache-write input tokens this turn
-	OutputTokens      int // Tokens generated as output this turn
-	CachedInputTokens int // Input tokens served from cache (cache read) this turn
-	CacheWriteTokens  int // Input tokens written to cache (cache creation) this turn
-	ToolCalls         int // Number of tools executed this turn
+	InputTokens        int // Non-cached, non-cache-write input tokens this turn
+	OutputTokens       int // Tokens generated as output this turn
+	CachedInputTokens  int // Input tokens served from cache (cache read) this turn
+	CacheWriteTokens   int // Input tokens written to cache (cache creation) this turn
+	CacheWrite1hTokens int // Part of CacheWriteTokens written to a one-hour cache
+	ToolCalls          int // Number of tools executed this turn
+}
+
+// AddUsage accumulates one provider request's billable counters.
+func (m *TurnMetrics) AddUsage(u Usage) {
+	m.InputTokens += u.InputTokens
+	m.OutputTokens += u.OutputTokens
+	m.CachedInputTokens += u.CachedInputTokens
+	m.CacheWriteTokens += u.CacheWriteTokens
+	m.CacheWrite1hTokens += u.CacheWrite1hTokens
+}
+
+// Usage returns the turn's billable counters.
+func (m TurnMetrics) Usage() Usage {
+	return Usage{
+		InputTokens: m.InputTokens, OutputTokens: m.OutputTokens, CachedInputTokens: m.CachedInputTokens,
+		CacheWriteTokens: m.CacheWriteTokens, CacheWrite1hTokens: m.CacheWrite1hTokens,
+	}
 }
 
 type SteeringStatus string

@@ -11,6 +11,7 @@ import (
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/llm"
 	"github.com/term-llm/term-llm/internal/llm/core"
+	"github.com/term-llm/term-llm/internal/promptcache"
 	internalreasoning "github.com/term-llm/term-llm/internal/reasoning"
 	"github.com/term-llm/term-llm/internal/session"
 	"github.com/term-llm/term-llm/internal/ui"
@@ -294,6 +295,16 @@ func resumeShortenModel(model string) string {
 		s = s[:12]
 	}
 	return s
+}
+
+func (m *Model) cmdCache(value string) (tea.Model, tea.Cmd) {
+	m.setTextareaValue("")
+	supported := m.provider != nil && m.provider.Capabilities().ExtendedPromptCache
+	status, err := promptcache.Command(m.rootContext(), m.store, m.sess.ID, m.config.PromptCacheMode(), supported, value, m.sess.LastTotalTokens)
+	if err != nil {
+		return m.showFooterWarning(err.Error())
+	}
+	return m.showFooterMuted(status.Message)
 }
 
 func (m *Model) cmdThinking(args []string) (tea.Model, tea.Cmd) {

@@ -122,7 +122,6 @@ func (e *Engine) handleReceiveStreamFailure(f *engineStreamFailureContext, err e
 	originalTools, originalToolChoice := f.originalTools, f.originalToolChoice
 	recoveredToolWork, recoveredAtMessageCount := *f.recoveredToolWork, *f.recoveredAtMessageCount
 	toolCalls := *f.toolCalls
-	textBuilder, reasoningBuilder := f.textBuilder, f.reasoningBuilder
 	syncToolsExecuted := *f.syncToolsExecuted
 	scratchpadCommitted, scratchpadHasDiscardableOutput := *f.scratchpadCommitted, *f.scratchpadHasDiscardableOutput
 	finishSyncToolsAfterStreamFailure := f.finishSyncToolsAfterStreamFailure
@@ -135,12 +134,10 @@ func (e *Engine) handleReceiveStreamFailure(f *engineStreamFailureContext, err e
 	}
 	finishSyncToolsAfterStreamFailure(err)
 	f.closeStream()
-	if compaction.config != nil && IsContextOverflowError(err) && !compaction.reactiveDone && textBuilder.Len() == 0 && reasoningBuilder.Len() == 0 && len(toolCalls) == 0 && len(*f.syncToolCalls) == 0 {
-		if retry, reactErr := compaction.compactReactiveOverflow(originalTools, originalToolChoice); reactErr != nil {
-			return reactErr
-		} else if retry {
-			return errEngineTurnRetry
-		}
+	if retry, overflowErr := compaction.recoverOverflow(f, err); overflowErr != nil {
+		return overflowErr
+	} else if retry {
+		return errEngineTurnRetry
 	}
 	if recoveredToolWork && len(req.Messages) == recoveredAtMessageCount && len(toolCalls) == 0 && !syncToolsExecuted {
 		return err
@@ -180,7 +177,6 @@ func (e *Engine) handleEventStreamFailure(f *engineStreamFailureContext, eventEr
 	originalTools, originalToolChoice := f.originalTools, f.originalToolChoice
 	recoveredToolWork, recoveredAtMessageCount := *f.recoveredToolWork, *f.recoveredAtMessageCount
 	toolCalls := *f.toolCalls
-	textBuilder, reasoningBuilder := f.textBuilder, f.reasoningBuilder
 	syncToolsExecuted := *f.syncToolsExecuted
 	scratchpadCommitted, scratchpadHasDiscardableOutput := *f.scratchpadCommitted, *f.scratchpadHasDiscardableOutput
 	finishSyncToolsAfterStreamFailure := f.finishSyncToolsAfterStreamFailure
@@ -193,12 +189,10 @@ func (e *Engine) handleEventStreamFailure(f *engineStreamFailureContext, eventEr
 	}
 	finishSyncToolsAfterStreamFailure(eventErr)
 	f.closeStream()
-	if compaction.config != nil && IsContextOverflowError(eventErr) && !compaction.reactiveDone && textBuilder.Len() == 0 && reasoningBuilder.Len() == 0 && len(toolCalls) == 0 && len(*f.syncToolCalls) == 0 {
-		if retry, reactErr := compaction.compactReactiveOverflow(originalTools, originalToolChoice); reactErr != nil {
-			return reactErr
-		} else if retry {
-			return errEngineTurnRetry
-		}
+	if retry, overflowErr := compaction.recoverOverflow(f, eventErr); overflowErr != nil {
+		return overflowErr
+	} else if retry {
+		return errEngineTurnRetry
 	}
 	if recoveredToolWork && len(req.Messages) == recoveredAtMessageCount && len(toolCalls) == 0 && !syncToolsExecuted {
 		return eventErr

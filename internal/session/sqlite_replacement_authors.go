@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"database/sql"
+
 	"github.com/term-llm/term-llm/internal/llm/core"
 
 	"github.com/term-llm/term-llm/internal/session/transcriptprefix"

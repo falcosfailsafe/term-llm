@@ -66,9 +66,9 @@ func parseModelThinking(model string) (string, int64, bool) {
 	return model, 0, false
 }
 
-// the1mBetaHeader is the beta header that enables the 1M token context window.
-// Available for claude-sonnet-4-6, claude-sonnet-4-5, claude-sonnet-4, claude-opus-4-6, claude-opus-4-7.
-// Requires Anthropic usage tier 4 or custom rate limits.
+// the1mBetaHeader opts Bedrock models into the 1M token context window. The
+// Claude API ignores it: 1M is built in from Claude 4.6 and the beta is retired
+// on older models. AWS still documents the header.
 const the1mBetaHeader = "context-1m-2025-08-07"
 
 // parseModel1m extracts the -1m suffix from a model name.
@@ -222,10 +222,11 @@ func (p *AnthropicProvider) Credential() string {
 
 func (p *AnthropicProvider) Capabilities() core.Capabilities {
 	return core.Capabilities{
-		NativeWebSearch:    true,
-		NativeWebFetch:     true,
-		ToolCalls:          true,
-		SupportsToolChoice: true,
+		NativeWebSearch:     true,
+		NativeWebFetch:      true,
+		ToolCalls:           true,
+		SupportsToolChoice:  true,
+		ExtendedPromptCache: p.usesAnthropicAPI(),
 	}
 }
 
@@ -322,23 +323,14 @@ func (p *AnthropicProvider) streamStandardForModel(ctx context.Context, req core
 		thinkingBudget = int64(req.MaxOutputTokens - 1)
 	}
 	return stream.New(ctx, func(ctx context.Context, send stream.Sender) error {
-		system, messages := buildAnthropicMessages(req.Messages)
-		applyLastMessageCacheControl(messages)
-
-		params := &anthropicMessagesRequest{
-			Model:     model,
-			MaxTokens: maxTokens(req.MaxOutputTokens, 4096),
-			Messages:  messages,
-			System:    anthropicSystemBlocks(system),
-		}
-		if len(req.Tools) > 0 {
-			params.Tools = buildAnthropicTools(req.Tools, false)
-			if thinkingBudget == 0 && !useAdaptive {
-				params.ToolChoice = buildAnthropicToolChoice(req.ToolChoice, req.ParallelToolCalls)
-			}
+		params := &anthropicMessagesRequest{Model: model, MaxTokens: maxTokens(req.MaxOutputTokens, 4096)}
+		call := anthropicCall{headers: extraHeaders}
+		if len(req.Tools) > 0 && thinkingBudget == 0 && !useAdaptive {
+			params.ToolChoice = buildAnthropicToolChoice(req.ToolChoice, req.ParallelToolCalls)
 		}
 		applyAnthropicThinking(params, req.MaxOutputTokens, thinkingBudget, useAdaptive, includeOutputEffort && anthropicSupportsEffort(model, "max"), true)
-		applyAnthropicEffort(params, reasoningEffort)
+		p.applyConversation(params, &call, req.Messages, buildAnthropicTools(req.Tools, false), reasoningEffort)
+		p.applyCacheLifetime(ctx, params, req)
 		if req.DebugRaw {
 			runtimeoutput.Printf("Anthropic wire request: model=%s max_tokens=%d\n", params.Model, params.MaxTokens)
 		}
@@ -346,42 +338,30 @@ func (p *AnthropicProvider) streamStandardForModel(ctx context.Context, req core
 		if req.Debug {
 			runtimeoutput.Printf("%s\n", "=== DEBUG: Anthropic Stream Request ===")
 			runtimeoutput.Printf("Provider: %s\n", p.Name())
-			runtimeoutput.Printf("System: %s\n", core.Truncate(system, 200))
-			runtimeoutput.Printf("Messages: %d\n", len(messages))
+			runtimeoutput.Printf("System: %s\n", core.Truncate(anthropicSystemText(params.System), 200))
+			runtimeoutput.Printf("Messages: %d\n", len(params.Messages))
 			runtimeoutput.Printf("Tools: %d\n", len(req.Tools))
 			runtimeoutput.Printf("%s\n", "======================================")
 		}
 
-		call := anthropicCall{headers: extraHeaders}
-		if spec.use1m {
+		if spec.use1m && p.client.bedrock != nil {
 			call.betas = append(call.betas, the1mBetaHeader)
 		}
+		applyAnthropicThinkingDefaults(params, &call)
 		return p.runMessagesStream(ctx, send, params, call, false)
 	}), nil
 }
 
 func (p *AnthropicProvider) streamWithSearch(ctx context.Context, req core.Request, spec anthropicModelSpec) (core.Stream, error) {
 	return stream.New(ctx, func(ctx context.Context, send stream.Sender) error {
-		system, messages := buildAnthropicMessages(req.Messages)
-		applyLastMessageCacheControl(messages)
-
 		tools := append([]anthropicTool{
 			{Type: "web_search_20250305", Name: "web_search", MaxUses: 5},
 			{Type: "web_fetch_20250910", Name: "web_fetch", MaxUses: 3},
 		}, buildAnthropicTools(req.Tools, true)...)
 
-		betas := []string{"web-search-2025-03-05", "web-fetch-2025-09-10"}
-		if spec.use1m {
-			betas = append(betas, the1mBetaHeader)
-		}
 		model, reasoningEffort := spec.model, spec.effort
-		params := &anthropicMessagesRequest{
-			Model:     model,
-			MaxTokens: maxTokens(req.MaxOutputTokens, 4096),
-			Messages:  messages,
-			System:    anthropicSystemBlocks(system),
-			Tools:     tools,
-		}
+		params := &anthropicMessagesRequest{Model: model, MaxTokens: maxTokens(req.MaxOutputTokens, 4096)}
+		call := anthropicCall{beta: true}
 		// In search mode, use auto tool choice so model can call web_search first
 		// The model will call the user's requested tool after searching
 		if len(req.Tools) > 0 && spec.thinkingBudget == 0 && !spec.adaptive {
@@ -389,7 +369,8 @@ func (p *AnthropicProvider) streamWithSearch(ctx context.Context, req core.Reque
 			params.ToolChoice = &anthropicToolChoice{Type: "auto", DisableParallelToolUse: &disableParallel}
 		}
 		applyAnthropicThinking(params, req.MaxOutputTokens, spec.thinkingBudget, spec.adaptive, anthropicSupportsEffort(model, "max"), false)
-		applyAnthropicEffort(params, reasoningEffort)
+		p.applyConversation(params, &call, req.Messages, tools, reasoningEffort)
+		p.applyCacheLifetime(ctx, params, req)
 		if req.DebugRaw {
 			runtimeoutput.Printf("Anthropic wire request: model=%s max_tokens=%d\n", params.Model, params.MaxTokens)
 		}
@@ -397,13 +378,17 @@ func (p *AnthropicProvider) streamWithSearch(ctx context.Context, req core.Reque
 		if req.Debug {
 			runtimeoutput.Printf("%s\n", "=== DEBUG: Anthropic Stream Request (search) ===")
 			runtimeoutput.Printf("Provider: %s\n", p.Name())
-			runtimeoutput.Printf("System: %s\n", core.Truncate(system, 200))
-			runtimeoutput.Printf("Messages: %d\n", len(messages))
+			runtimeoutput.Printf("System: %s\n", core.Truncate(anthropicSystemText(params.System), 200))
+			runtimeoutput.Printf("Messages: %d\n", len(params.Messages))
 			runtimeoutput.Printf("Tools: %d (includes web_search, web_fetch)\n", len(tools))
 			runtimeoutput.Printf("%s\n", "================================================")
 		}
 
-		return p.runMessagesStream(ctx, send, params, anthropicCall{beta: true, betas: betas}, true)
+		if spec.use1m && p.client.bedrock != nil {
+			call.betas = append(call.betas, the1mBetaHeader)
+		}
+		applyAnthropicThinkingDefaults(params, &call)
+		return p.runMessagesStream(ctx, send, params, call, true)
 	}), nil
 }
 
@@ -414,6 +399,13 @@ func anthropicSystemBlocks(system string) []*anthropicTextBlock {
 	block := newAnthropicTextBlock(system)
 	block.CacheControl = newAnthropicEphemeralCache()
 	return []*anthropicTextBlock{block}
+}
+
+func anthropicSystemText(blocks []*anthropicTextBlock) string {
+	if len(blocks) == 0 {
+		return ""
+	}
+	return blocks[0].Text
 }
 
 // anthropicSupportsEffort reports whether model accepts output_config.effort
@@ -459,9 +451,18 @@ type anthropicStreamState struct {
 	currentServerTool      string
 	currentServerToolIndex int64
 	lastUsage              *core.Usage
+	startPromptTokens      int // prompt size of the first model call
+	replay                 anthropicReplayRecorder
+	sawThinkingText        bool // some thinking text was forwarded
+	newThinkingBlock       bool // the next thinking text starts another block
 	sawMessageStop         bool
 	terminationReason      string
+	stopDetails            anthropicStopDetails
 }
+
+// anthropicStopRefusal ends a successful response whose request a safety
+// classifier declined. Any partial output is incomplete.
+const anthropicStopRefusal = "refusal"
 
 // errAnthropicStream marks a protocol-level stream failure (as opposed to a
 // failure to deliver an event to the consumer).
@@ -471,6 +472,7 @@ func (e errAnthropicStream) Error() string { return e.err.Error() }
 
 func (p *AnthropicProvider) runMessagesStream(ctx context.Context, send stream.Sender, params *anthropicMessagesRequest, call anthropicCall, serverTools bool) (retErr error) {
 	state := &anthropicStreamState{send: send, accumulator: newToolCallAccumulator(), serverTools: serverTools, currentServerToolIndex: -1}
+	state.replay.tools = call.record
 	defer func() {
 		if retErr != nil && state.terminationReason != "" {
 			retErr = &terminationError{err: retErr, reason: state.terminationReason}
@@ -494,6 +496,9 @@ func (p *AnthropicProvider) runMessagesStream(ctx context.Context, send stream.S
 		if err := send.Send(core.Event{Type: core.EventUsage, Use: state.lastUsage}); err != nil {
 			return err
 		}
+	}
+	if state.terminationReason == anthropicStopRefusal {
+		return &core.RefusalError{Provider: "Claude", Category: state.stopDetails.Category, Explanation: state.stopDetails.Explanation}
 	}
 	return send.Send(core.Event{Type: core.EventDone, TerminationReason: state.terminationReason})
 }
@@ -570,23 +575,38 @@ func (s *anthropicStreamState) handle(ev anthropicStreamEvent) error {
 		if ev.Message.StopReason != "" {
 			s.terminationReason = ev.Message.StopReason
 		}
+		logAnthropicDroppedThinking(ev.Message.InputTransformations)
 		usage := ev.Message.Usage
 		s.lastUsage = &core.Usage{
-			InputTokens:       int(usage.InputTokens),
-			CachedInputTokens: int(usage.CacheReadInputTokens),
-			CacheWriteTokens:  int(usage.CacheCreationInputTokens),
+			InputTokens:        int(usage.InputTokens),
+			CachedInputTokens:  int(usage.CacheReadInputTokens),
+			CacheWriteTokens:   int(usage.CacheCreationInputTokens),
+			CacheWrite1hTokens: int(usage.CacheCreation.Ephemeral1hInputTokens),
 		}
+		s.startPromptTokens = s.lastUsage.ContextBaseline()
 	case "message_delta":
 		if ev.Delta.StopReason != "" {
 			s.terminationReason = ev.Delta.StopReason
+			s.stopDetails = ev.Delta.StopDetails
 		}
 		s.mergeDeltaUsage(ev.Usage)
 	case "message_stop":
 		s.sawMessageStop = true
+		// The engine keeps the last encrypted reasoning payload of a turn, so
+		// the full block layout is sent once the response is complete.
+		if envelope, ok := s.replay.envelope(); ok && s.terminationReason != anthropicStopRefusal {
+			return emitReasoningDelta(s.send, "", envelope)
+		}
 	}
 	return nil
 }
 
+// mergeDeltaUsage applies a message_delta's totals, which are cumulative. When
+// the API runs its own search or fetch it calls the model several times, and
+// message_start only counts the first call.
+//
+// CacheWrite1hTokens keeps its message_start value: the later calls always
+// write to the five-minute cache, whatever lifetime the request asked for.
 func (s *anthropicStreamState) mergeDeltaUsage(usage anthropicUsage) {
 	if usage.OutputTokens <= 0 {
 		return
@@ -594,19 +614,20 @@ func (s *anthropicStreamState) mergeDeltaUsage(usage anthropicUsage) {
 	if s.lastUsage == nil {
 		s.lastUsage = &core.Usage{}
 	}
-	s.lastUsage.OutputTokens = int(usage.OutputTokens)
-	if s.lastUsage.InputTokens == 0 && usage.InputTokens > 0 {
-		s.lastUsage.InputTokens = int(usage.InputTokens)
-	}
-	if s.lastUsage.CachedInputTokens == 0 {
-		s.lastUsage.CachedInputTokens = int(usage.CacheReadInputTokens)
-	}
-	if s.lastUsage.CacheWriteTokens == 0 {
-		s.lastUsage.CacheWriteTokens = int(usage.CacheCreationInputTokens)
+	u := s.lastUsage
+	u.OutputTokens = int(usage.OutputTokens)
+	u.InputTokens = max(u.InputTokens, int(usage.InputTokens))
+	u.CachedInputTokens = max(u.CachedInputTokens, int(usage.CacheReadInputTokens))
+	u.CacheWriteTokens = max(u.CacheWriteTokens, int(usage.CacheCreationInputTokens))
+	if s.startPromptTokens > 0 && usage.ServerToolUse.WebSearchRequests+usage.ServerToolUse.WebFetchRequests > 0 {
+		// Each call reads the prompt again, and the results it found are not
+		// sent back, so the next request starts from the original prompt.
+		u.ContextTokens = s.startPromptTokens + u.OutputTokens
 	}
 }
 
 func (s *anthropicStreamState) handleDelta(index int64, delta anthropicDelta) error {
+	s.replay.delta(index, delta)
 	switch delta.Type {
 	case "input_json_delta":
 		s.accumulator.Append(index, delta.PartialJSON)
@@ -619,7 +640,7 @@ func (s *anthropicStreamState) handleDelta(index int64, delta anthropicDelta) er
 		}
 		return s.send.Send(core.Event{Type: core.EventTextDelta, Text: delta.Text})
 	case "thinking_delta":
-		return emitReasoningDelta(s.send, delta.Thinking, "")
+		return emitReasoningDelta(s.send, s.separateThinking(delta.Thinking), "")
 	case "signature_delta":
 		return emitReasoningDelta(s.send, "", delta.Signature)
 	}
@@ -627,13 +648,31 @@ func (s *anthropicStreamState) handleDelta(index int64, delta anthropicDelta) er
 }
 
 func (s *anthropicStreamState) handleBlockStart(index int64, block anthropicResponseBlock) error {
+	s.replay.start(index, block)
 	if s.serverTools && block.Type == "server_tool_use" {
 		// Server tool (web_search, etc.) is starting
 		s.currentServerTool = block.Name
 		s.currentServerToolIndex = index
 		return s.send.Send(core.Event{Type: core.EventToolExecStart, ToolName: block.Name})
 	}
+	if block.Type == anthropicBlockThinking {
+		s.newThinkingBlock = s.sawThinkingText
+		block.Thinking = s.separateThinking(block.Thinking)
+	}
 	return handleAnthropicStartBlockContent(s.send, block, index, s.accumulator)
+}
+
+// separateThinking puts each thinking block's text in its own paragraph; the
+// engine joins a turn's reasoning into a single thought.
+func (s *anthropicStreamState) separateThinking(text string) string {
+	if text == "" {
+		return ""
+	}
+	if s.newThinkingBlock {
+		text = "\n\n" + text
+	}
+	s.newThinkingBlock, s.sawThinkingText = false, true
+	return text
 }
 
 // endServerTool reports successful completion of the active server tool, if any.

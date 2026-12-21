@@ -842,10 +842,7 @@ func (r *cmdRunner) runProgressive(ctx context.Context, runtime *serveRuntime, e
 			if err := persistStore.UpdateMetrics(cbCtx, sess.ID, 1, metrics.ToolCalls, metrics.InputTokens, metrics.OutputTokens, metrics.CachedInputTokens, metrics.CacheWriteTokens); err != nil {
 				runtimeoutput.Logf("[runner] session UpdateMetrics failed for %s: %v", sess.ID, err)
 			} else {
-				appruntime.RecordStoreModelUsage(cbCtx, persistStore, sess.ID, sess.Model, session.ModelUsageMain, core.Usage{
-					InputTokens: metrics.InputTokens, OutputTokens: metrics.OutputTokens,
-					CachedInputTokens: metrics.CachedInputTokens, CacheWriteTokens: metrics.CacheWriteTokens,
-				}, 1, metrics.ToolCalls)
+				appruntime.RecordStoreModelUsage(cbCtx, persistStore, sess.ID, sess.Model, session.ModelUsageMain, metrics.Usage(), 1, metrics.ToolCalls)
 			}
 			if total, count, window := engine.ContextEstimateSnapshotFor(cmp.Or(sess.ProviderKey, sess.Provider), sess.Model); total > 0 {
 				if err := persistStore.UpdateContextEstimate(cbCtx, sess.ID, total, count, window); err != nil {

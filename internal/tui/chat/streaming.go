@@ -16,6 +16,7 @@ import (
 	"github.com/term-llm/term-llm/internal/llm"
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/llm/engine"
+	"github.com/term-llm/term-llm/internal/promptcache"
 	"github.com/term-llm/term-llm/internal/restart"
 	runpkg "github.com/term-llm/term-llm/internal/run"
 	"github.com/term-llm/term-llm/internal/runboundary"
@@ -258,10 +259,7 @@ func (m *Model) streamPersistenceCallbacks(streamStart time.Time) (engine.Assist
 		}
 		m.pendingMu.Unlock()
 		if m.store != nil && streamSess != nil {
-			m.recordDurableTurnUsage(ctx, streamSess.ID, core.Usage{
-				InputTokens: metrics.InputTokens, OutputTokens: metrics.OutputTokens,
-				CachedInputTokens: metrics.CachedInputTokens, CacheWriteTokens: metrics.CacheWriteTokens,
-			}, metrics.ToolCalls)
+			m.recordDurableTurnUsage(ctx, streamSess.ID, metrics.Usage(), metrics.ToolCalls)
 			m.persistContextEstimate(ctx)
 		}
 		return nil
@@ -963,6 +961,7 @@ func (m *Model) startStreamTurn(content string, barrier *agentBarrierTurn, persi
 		}
 		runWithAdapter := func(runCtx context.Context, streamAdapter *ui.StreamAdapter) {
 			runCtx = session.WithModelSelectionRecording(runCtx, m.store, req.SessionID)
+			runCtx = promptcache.Bind(runCtx, m.store, req.SessionID, m.config.PromptCacheMode())
 			runCtx = sessionrecall.Bind(runCtx, m.store, req.SessionID, agents.SessionHistoryIdentity(m.currentAgent))
 			if err := agentbarrier.CheckRun(runCtx); err != nil {
 				streamAdapter.EmitErrorAndClose(err)

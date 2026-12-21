@@ -236,6 +236,7 @@ type Config struct {
 	Skills          SkillsConfig              `mapstructure:"skills"`
 	AgentsMd        AgentsMdConfig            `mapstructure:"agents_md"`
 	AutoCompact     bool                      `mapstructure:"auto_compact"`
+	PromptCache     string                    `mapstructure:"prompt_cache"`
 	Serve           ServeConfig               `mapstructure:"serve"`
 	Web             WebConfig                 `mapstructure:"web"`
 	FileTracking    FileTrackingConfig        `mapstructure:"file_tracking"`

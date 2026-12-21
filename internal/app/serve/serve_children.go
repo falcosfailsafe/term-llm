@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/term-llm/term-llm/internal/app/serve/sessionactivity"
+	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/session"
 	"github.com/term-llm/term-llm/internal/tools"
 )
@@ -186,7 +187,10 @@ func (s *serveServer) projectSessionChildren(ctx context.Context, parentID strin
 			StartedAt:         child.CreatedAt.UnixMilli(),
 			ApproximateTimes:  true,
 		}
-		item.CostUSD, item.CostPartial = aggregateCost(child.Model, item.WebSessionMetrics)
+		item.CostUSD, item.CostPartial = aggregateCost(child.Model, core.Usage{
+			InputTokens: child.InputTokens, OutputTokens: child.OutputTokens,
+			CachedInputTokens: child.CachedInputTokens, CacheWriteTokens: child.CacheWriteTokens,
+		})
 		terminal := child.Status == session.StatusComplete || child.Status == session.StatusError || child.Status == session.StatusInterrupted
 		item.Label, item.Handle = assignments[child.ID].Label, assignments[child.ID].Handle
 		if spawn, ok := spawnProvenance[child.ID]; ok {

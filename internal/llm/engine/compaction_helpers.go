@@ -1,127 +1,14 @@
 package engine
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/term-llm/term-llm/internal/llm/core"
+	"github.com/term-llm/term-llm/internal/llm/excerpt"
 	"github.com/term-llm/term-llm/internal/mediatype"
 )
-
-func compactToolCallSummary(call *core.ToolCall) string {
-	if call == nil {
-		return ""
-	}
-	name := strings.TrimSpace(call.Name)
-	if name == "" {
-		name = "tool"
-	}
-	var details []string
-	if info := singleLine(call.ToolInfo); info != "" {
-		details = append(details, truncateVisible(info, 160))
-	}
-	if args := compactToolArgs(call.Arguments); args != "" {
-		details = append(details, args)
-	}
-	if len(details) == 0 {
-		return name
-	}
-	return name + " " + strings.Join(details, " ")
-}
-
-func compactToolArgs(raw json.RawMessage) string {
-	rawText := strings.TrimSpace(string(raw))
-	if rawText == "" || rawText == "{}" || rawText == "null" {
-		return ""
-	}
-
-	var obj map[string]any
-	if err := json.Unmarshal(raw, &obj); err == nil && len(obj) > 0 {
-		parts := prioritizedToolArgParts(obj)
-		if len(parts) > 0 {
-			return strings.Join(parts, " ")
-		}
-	}
-
-	var compacted bytes.Buffer
-	if err := json.Compact(&compacted, raw); err == nil {
-		rawText = compacted.String()
-	}
-	return "args=" + truncateVisible(singleLine(rawText), 240)
-}
-
-func prioritizedToolArgParts(obj map[string]any) []string {
-	priorityKeys := []string{"path", "file", "filename", "directory", "cwd", "working_dir", "pattern", "query", "url", "command", "cmd", "description"}
-	seen := make(map[string]bool, len(priorityKeys))
-	parts := make([]string, 0, 4)
-	appendKey := func(key string) {
-		value, ok := obj[key]
-		if !ok || seen[key] || len(parts) >= 4 {
-			return
-		}
-		if brief := briefToolArgValue(key, value); brief != "" {
-			parts = append(parts, key+"="+brief)
-			seen[key] = true
-		}
-	}
-	for _, key := range priorityKeys {
-		appendKey(key)
-	}
-	if len(parts) >= 2 {
-		return parts
-	}
-	keys := make([]string, 0, len(obj))
-	for key := range obj {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	for _, key := range keys {
-		if isVerboseToolArgKey(key) {
-			continue
-		}
-		appendKey(key)
-	}
-	return parts
-}
-
-func briefToolArgValue(key string, value any) string {
-	switch v := value.(type) {
-	case string:
-		v = singleLine(v)
-		if v == "" {
-			return ""
-		}
-		if isVerboseToolArgKey(key) && runeLen(v) > 80 {
-			return fmt.Sprintf("%d chars", runeLen(v))
-		}
-		return truncateVisible(v, 160)
-	case float64, bool:
-		return fmt.Sprintf("%v", v)
-	case []any:
-		if len(v) == 0 {
-			return ""
-		}
-		return fmt.Sprintf("%d items", len(v))
-	case map[string]any:
-		if len(v) == 0 {
-			return ""
-		}
-		buf, _ := json.Marshal(v)
-		return truncateVisible(singleLine(string(buf)), 160)
-	default:
-		buf, _ := json.Marshal(v)
-		return truncateVisible(singleLine(string(buf)), 160)
-	}
-}
-
-func isVerboseToolArgKey(key string) bool {
-	key = strings.ToLower(strings.TrimSpace(key))
-	return key == "content" || key == "text" || key == "old_text" || key == "new_text" || strings.Contains(key, "body")
-}
 
 func compactToolResultSummary(result *core.ToolResult) string {
 	if result == nil {
@@ -149,7 +36,7 @@ func compactToolResultSummary(result *core.ToolResult) string {
 			}
 		}
 		if len(files) > 0 {
-			details = append(details, "diffs: "+truncateVisible(strings.Join(files, ", "), 240))
+			details = append(details, "diffs: "+excerpt.Truncate(strings.Join(files, ", "), 240))
 		}
 	}
 	media := core.NormalizeMedia(result.Media, result.Images)
@@ -162,12 +49,12 @@ func compactToolResultSummary(result *core.ToolResult) string {
 		if len(details) > 0 {
 			text += ": " + strings.Join(details, "; ")
 		}
-		return truncateVisible(text, 1000)
+		return excerpt.Truncate(text, 1000)
 	}
 	if important := strings.Join(newestInterestingLines(content, isImportantLine, 4), "; "); important != "" {
 		details = append(details, important)
 	} else if first := firstNonEmptyLine(content); first != "" {
-		details = append(details, truncateVisible(singleLine(first), 220))
+		details = append(details, excerpt.Truncate(excerpt.SingleLine(first), 220))
 	}
 	if contentLen > 0 {
 		firstLen := runeLen(firstNonEmptyLine(content))
@@ -178,7 +65,7 @@ func compactToolResultSummary(result *core.ToolResult) string {
 	if len(details) > 0 {
 		text += ": " + strings.Join(details, "; ")
 	}
-	return truncateVisible(text, 1000)
+	return excerpt.Truncate(text, 1000)
 }
 
 func shouldSuppressToolResultContent(name string) bool {
@@ -269,7 +156,7 @@ func CompactionSummaryDisplayText(text string) string {
 	if summary, ok := compactionSummaryTextForStaticInfo(text); ok {
 		return summary
 	}
-	return normalizeSnippetText(text)
+	return excerpt.Normalize(text)
 }
 
 func compactionSummaryTextForStaticInfo(text string) (string, bool) {
@@ -279,14 +166,14 @@ func compactionSummaryTextForStaticInfo(text string) (string, bool) {
 
 	text = stripCompactionSummaryPrefix(text)
 	if summary, ok := extractTaggedBlock(text, "<SUMMARY_AND_NEXT_ACTIONS>", "</SUMMARY_AND_NEXT_ACTIONS>"); ok {
-		return normalizeSnippetText(summary), true
+		return excerpt.Normalize(summary), true
 	}
 
 	// Older compacted summaries may not have the final summary tag. Do not carry
 	// their deterministic previous-turn transcript forward verbatim; that creates
 	// nested <PREVIOUS_TURNS> blocks full of stale tool output.
 	text = stripTaggedBlock(text, "<PREVIOUS_TURNS>", "</PREVIOUS_TURNS>")
-	return normalizeSnippetText(text), true
+	return excerpt.Normalize(text), true
 }
 
 func stripCompactionSummaryPrefix(text string) string {
@@ -332,18 +219,8 @@ func stripTaggedBlock(text, openTag, closeTag string) string {
 	}
 }
 
-func normalizeSnippetText(text string) string {
-	text = strings.ReplaceAll(text, "\r\n", "\n")
-	text = strings.ReplaceAll(text, "\r", "\n")
-	lines := strings.Split(text, "\n")
-	for i := range lines {
-		lines[i] = strings.TrimRight(lines[i], " \t")
-	}
-	return strings.TrimSpace(strings.Join(lines, "\n"))
-}
-
 func newestInterestingLines(text string, pred func(string) bool, limit int) []string {
-	text = normalizeSnippetText(text)
+	text = excerpt.Normalize(text)
 	if text == "" || limit <= 0 {
 		return nil
 	}
@@ -370,7 +247,7 @@ func splitSnippetCandidates(text string) []string {
 			continue
 		}
 		if runeLen(line) > 500 {
-			out = append(out, truncateVisible(line, 500))
+			out = append(out, excerpt.Truncate(line, 500))
 		} else {
 			out = append(out, line)
 		}
@@ -440,26 +317,7 @@ func appendRawLimited(b *strings.Builder, text string, maxChars int) {
 	if remaining <= 0 {
 		return
 	}
-	b.WriteString(truncateVisible(text, remaining))
-}
-
-func truncateVisible(text string, maxChars int) string {
-	if maxChars <= 0 {
-		return ""
-	}
-	runes := []rune(text)
-	if len(runes) <= maxChars {
-		return text
-	}
-	marker := "...[truncated]"
-	markerRunes := []rune(marker)
-	if maxChars <= len(markerRunes)+2 {
-		return string(runes[:maxChars])
-	}
-	available := maxChars - len(markerRunes)
-	head := available / 2
-	tail := available - head
-	return string(runes[:head]) + marker + string(runes[len(runes)-tail:])
+	b.WriteString(excerpt.Truncate(text, remaining))
 }
 
 func runeLen(s string) int { return len([]rune(s)) }

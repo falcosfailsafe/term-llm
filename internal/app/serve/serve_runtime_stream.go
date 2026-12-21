@@ -6,6 +6,8 @@ import (
 	"io"
 
 	"github.com/term-llm/term-llm/internal/llm/core"
+	"github.com/term-llm/term-llm/internal/promptcache"
+	runpkg "github.com/term-llm/term-llm/internal/run"
 	"github.com/term-llm/term-llm/internal/session"
 )
 
@@ -15,6 +17,9 @@ func (rt *serveRuntime) consumeRunStream(runCtx, persistCtx context.Context, req
 	defer func() { rt.finishRuntimeStream(runCtx, streamErr) }()
 	if persistence.persisted {
 		runCtx = session.WithModelSelectionRecording(selectionFenceContext(runCtx), rt.store, req.SessionID)
+		if rt.platform == runpkg.PlatformWeb && !sessionIsDelegatedChild(rt.sessionMeta) {
+			runCtx = promptcache.Bind(runCtx, rt.store, req.SessionID, rt.modelPolicyConfig.PromptCacheMode())
+		}
 	}
 	stream, err := rt.engine.Stream(runCtx, req)
 	if err != nil {

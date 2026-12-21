@@ -226,7 +226,7 @@ func (b *ProgressiveBridge) HandleEvent(event core.Event) error {
 	case core.EventUsage:
 		b.stats.GenerationEnd()
 		if event.Use != nil {
-			b.stats.AddUsage(event.Use.InputTokens, event.Use.OutputTokens, event.Use.CachedInputTokens, event.Use.CacheWriteTokens)
+			b.stats.AddRequestUsage(*event.Use)
 			if !event.Use.BillableCountersZero() && !b.attemptUsageCommitted {
 				b.attemptInput += event.Use.InputTokens
 				b.attemptOutput += event.Use.OutputTokens
@@ -234,7 +234,7 @@ func (b *ProgressiveBridge) HandleEvent(event core.Event) error {
 				b.attemptCacheWrite += event.Use.CacheWriteTokens
 				b.attemptUsageCalls++
 			}
-			return b.send(ui.UsageEvent(event.Use.InputTokens, event.Use.OutputTokens, event.Use.CachedInputTokens, event.Use.CacheWriteTokens))
+			return b.send(ui.UsageEvent(*event.Use))
 		}
 	case core.EventPhase:
 		if event.Text != "" {

@@ -9,6 +9,11 @@
       "text": "done"
     },
     {
+      "type": "reasoning_delta",
+      "reasoning_kind": "encrypted",
+      "encrypted": "term-llm.anthropic.blocks.v1:{\"blocks\":[{\"type\":\"text\",\"text_bytes\":9},{\"type\":\"redacted_thinking\",\"data\":\"opaque\"}]}"
+    },
+    {
       "type": "usage",
       "usage": {
         "InputTokens": 10,

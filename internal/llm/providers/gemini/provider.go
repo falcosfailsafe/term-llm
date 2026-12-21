@@ -434,6 +434,10 @@ func buildGeminiContents(messages []core.Message) (string, []*geminiContent) {
 			}
 		}
 	}
+	if len(pendingDeveloper) > 0 {
+		text := fmt.Sprintf("<developer>\n%s\n</developer>", strings.Join(pendingDeveloper, "\n\n"))
+		contents = append(contents, &geminiContent{Role: geminiRoleUser, Parts: []*geminiPart{{Text: text}}})
+	}
 
 	return strings.Join(systemParts, "\n\n"), contents
 }

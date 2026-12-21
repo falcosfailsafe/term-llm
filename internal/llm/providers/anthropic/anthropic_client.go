@@ -43,6 +43,9 @@ type anthropicCall struct {
 	beta    bool        // use the beta endpoint (?beta=true)
 	betas   []string    // anthropic-beta header values
 	headers http.Header // extra headers (for example gateway attribution)
+	// record is the state this request introduced, to be stored with
+	// its response.
+	record *anthropicRequestRecord
 }
 
 // EventSource yields raw stream events. Next returns io.EOF at a clean end of

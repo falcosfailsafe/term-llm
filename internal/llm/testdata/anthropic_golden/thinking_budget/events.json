@@ -68,6 +68,11 @@
       "text": "391**"
     },
     {
+      "type": "reasoning_delta",
+      "reasoning_kind": "encrypted",
+      "encrypted": "term-llm.anthropic.blocks.v1:{\"blocks\":[{\"type\":\"thinking\",\"thinking\":\"17 * 23\\n\\nLet me calculate this:\\n17 * 23 = 17 * 20 + 17 * 3 = 340 + 51 = 391\",\"signature\":\"EuQCCrYBCBIYAipAqnP4M4y4wqwIAOgejIHE2WG4WANr+46PdriVmlGEb6EKEX4fprnqKMMPndhe5cimy47iwBkiPjObW9qTZrYh0zIYY2xhdWRlLW9wdXMtNC01LTIwMjUxMTAxOABCCHRoaW5raW5nWiQxZjVmNDY0Yy1iMWZiLTQzOTItODNkNC1iMjhmMzExYjJmYjWaARoKGGNsYXVkZS1vcHVzLTQtNS0yMDI1MTEwMagB/Kix1gYSDBuEHQESFO7lHpaziBoMoWase28ikeN0K1xAIjBdqPxfB2Rrk5n4gCv7yFweMZP7M7JMymjgmn+ZTIVh/gg6cZhHJS8NKSO0zq7MTGsqW5642VcZIi39j8zg4aPaP8EbbnBbhV0iFgsi0N8R17GjVWQen7ar0aNhVJ0vTjsi+Hz0zeD1/130ZJLQq61rVZ7FD+kjMMWLtpYjnitgFG/9FMZxFGaz9vXQ3/AYAQ==\"},{\"type\":\"text\",\"text_bytes\":18}]}"
+    },
+    {
       "type": "usage",
       "usage": {
         "InputTokens": 46,

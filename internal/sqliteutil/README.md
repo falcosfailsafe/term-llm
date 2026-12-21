@@ -150,3 +150,8 @@ Unknown unversioned schemas fail closed with a structural description and recove
   session. It does not backfill legacy IDs or retain cells. The v81 binary
   rejects v82 for writes; stop older writers before upgrading and restore a
   backup to downgrade.
+
+- Session v83 adds `session_prompt_cache` and
+  `session_model_usage.cache_write_1h_tokens`, without a backfill. The v82 binary
+  rejects v83 for writes; stop older writers before upgrading and restore a
+  backup to downgrade.

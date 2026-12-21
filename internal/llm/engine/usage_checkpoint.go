@@ -70,6 +70,7 @@ func (t *providerTurnFrame) addUncheckpointedUsage(usage core.Usage) {
 	m.OutputTokens += consumeCheckpoint(usage.OutputTokens, &recorded.OutputTokens)
 	m.CachedInputTokens += consumeCheckpoint(usage.CachedInputTokens, &recorded.CachedInputTokens)
 	m.CacheWriteTokens += consumeCheckpoint(usage.CacheWriteTokens, &recorded.CacheWriteTokens)
+	m.CacheWrite1hTokens += consumeCheckpoint(usage.CacheWrite1hTokens, &recorded.CacheWrite1hTokens)
 }
 
 func consumeCheckpoint(total int, recorded *int) int {

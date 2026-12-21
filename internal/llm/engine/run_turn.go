@@ -600,8 +600,6 @@ func (e *Engine) runProviderTurn(state *engineRunTurnContext, attempt int) (retu
 			if event.Text != "" {
 				turn.reasoningKind = core.MergeReasoningKind(turn.reasoningKind, event.ReasoningKind)
 			}
-		}
-		if event.Type == core.EventReasoningDelta {
 			if len(event.ReasoningSummaryParts) > 0 {
 				turn.reasoningSummaryParts = append([]string(nil), event.ReasoningSummaryParts...)
 				turn.reasoningKind = core.MergeReasoningKind(turn.reasoningKind, core.ReasoningKindSummary)

@@ -609,6 +609,7 @@ function ConversationComposer() {
   const commandAllowed = (command: string) =>
     (command !== '/mcp' || canMCP) &&
     (command !== '/goal' || canGoal) &&
+    (command !== '/cache' || !linkedDevicesMode) &&
     (command !== '/worktree' || !linkedDevicesMode || canUseWorktrees);
   const local = composerCompletions(
     store.prompt.value.slice(0, cursor),
@@ -619,7 +620,7 @@ function ConversationComposer() {
     store.config.approvals !== false,
     store.thinking.display.value,
     store.thinking.serverPolicy.value.raw,
-  ).filter((entry) => commandAllowed(entry.value));
+  ).filter((entry) => commandAllowed(entry.label.split(' ')[0]));
   const visibleMentions =
     mentionResults?.request.context === mentionContext ? mentionResults : null;
   const currentMentions = visibleMentions?.request === mentionRequest ? visibleMentions : null;
@@ -817,6 +818,24 @@ function ConversationComposer() {
     }
     if (command === '/shell') {
       store.openShell();
+      return;
+    }
+    const cacheCommand = value.match(/^\/cache(?:\s+([\s\S]*))?$/i);
+    if (cacheCommand) {
+      const mode = (cacheCommand[1] || '').trim().toLowerCase();
+      if (!commandAllowed('/cache')) {
+        store.toast('/cache is unavailable on this linked device.', 'error');
+      } else if (mode && !/^(?:auto|5m|1h)$/.test(mode)) {
+        store.toast('Usage: /cache [auto|5m|1h]', 'error');
+      } else if (!session || store.draftActive.value) {
+        store.toast('Start the conversation before changing its cache lifetime.', 'error');
+      } else {
+        store.prompt.value = '';
+        void store.endpoints.promptCache(session.id, mode).then(
+          (status) => store.toast(status.message, 'success'),
+          (error) => store.toast(error, 'error'),
+        );
+      }
       return;
     }
     if (command === '/approvals') {

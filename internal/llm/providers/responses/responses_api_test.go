@@ -1816,6 +1816,12 @@ func TestBuildResponsesContinuationInput_PreservesTrailingToolResults(t *testing
 	if got[1].Type != "message" || got[1].Role != "user" {
 		t.Fatalf("expected second item trailing user message, got %+v", got[1])
 	}
+
+	// A trailing instruction must not resend the turn before the results.
+	got = BuildResponsesContinuationInput(append(messages, Message{Role: RoleDeveloper, Parts: []Part{{Type: PartText, Text: "answer now"}}}))
+	if len(got) != 3 || got[0].Type != "function_call_output" || got[2].Role != "developer" {
+		t.Fatalf("continuation with trailing developer message = %+v", got)
+	}
 }
 
 func TestResponsesClientStream_Retries404WithFullHistory(t *testing.T) {

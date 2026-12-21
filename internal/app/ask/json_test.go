@@ -269,7 +269,7 @@ func TestStreamJSON_ToolStartWithNilArgsEmitsNull(t *testing.T) {
 
 func TestStreamJSON_UsageEventAllFourTokenCounts(t *testing.T) {
 	out := captureStreamJSONOutput(t, []ui.StreamEvent{
-		ui.UsageEvent(100, 50, 20, 5),
+		ui.UsageEvent(core.Usage{InputTokens: 100, OutputTokens: 50, CachedInputTokens: 20, CacheWriteTokens: 5}),
 		ui.DoneEvent(0),
 	}, defaultTestSessionInfo())
 
@@ -359,7 +359,7 @@ func TestStreamJSON_SeqIsStrictlyMonotonic(t *testing.T) {
 	out := captureStreamJSONOutput(t, []ui.StreamEvent{
 		ui.TextEvent("a"),
 		ui.TextEvent("b"),
-		ui.UsageEvent(1, 1, 0, 0),
+		ui.UsageEvent(core.Usage{InputTokens: 1, OutputTokens: 1, CachedInputTokens: 0, CacheWriteTokens: 0}),
 		ui.DoneEvent(0),
 	}, defaultTestSessionInfo())
 

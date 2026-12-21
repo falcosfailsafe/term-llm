@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/term-llm/term-llm/internal/session/modelusagedb"
 	"github.com/term-llm/term-llm/internal/sqliteutil"
 
 	_ "modernc.org/sqlite"
@@ -23,7 +24,7 @@ func TestAgentRunMigrationFromV62PreservesRowsAndAddsNoDeadline(t *testing.T) {
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(1)
-	v62 := schema + projectsSchemaV47 + changeLogSchemaV52 + attentionSchemaV54 + rushSchemaV57 + modelUsageSchemaV58 + agentRunSchemaV62
+	v62 := schema + projectsSchemaV47 + changeLogSchemaV52 + attentionSchemaV54 + rushSchemaV57 + modelusagedb.SchemaV58 + agentRunSchemaV62
 	if _, err := db.Exec(v62); err != nil {
 		t.Fatal(err)
 	}
@@ -387,7 +388,7 @@ func openAttentionV64DB(t *testing.T) *sql.DB {
 	}
 	db.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = db.Close() })
-	if _, err := db.Exec(schema + projectsSchemaV47 + changeLogSchemaV52 + attentionSchemaV54 + rushSchemaV57 + modelUsageSchemaV58 + agentRunSchemaV63); err != nil {
+	if _, err := db.Exec(schema + projectsSchemaV47 + changeLogSchemaV52 + attentionSchemaV54 + rushSchemaV57 + modelusagedb.SchemaV58 + agentRunSchemaV63); err != nil {
 		t.Fatal(err)
 	}
 	if err := ensureCurrentSessionIndexes(db); err != nil {

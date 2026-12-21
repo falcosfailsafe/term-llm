@@ -11,6 +11,12 @@ import (
 )
 
 func buildAnthropicMessages(messages []core.Message) (string, []anthropicMessage) {
+	return buildAnthropicMessagesWithTools(messages, nil)
+}
+
+// buildAnthropicMessagesWithTools also replays recorded tool changes into the
+// messages and history; a nil history leaves them out.
+func buildAnthropicMessagesWithTools(messages []core.Message, history *anthropicRequestHistory) (string, []anthropicMessage) {
 	messages = prepareAnthropicMessages(messages)
 
 	var systemParts []string
@@ -41,8 +47,10 @@ func buildAnthropicMessages(messages []core.Message) (string, []anthropicMessage
 		case core.RoleAssistant:
 			out = flushAnthropicDeveloper(out, pendingDev)
 			pendingDev = ""
-			blocks := buildAnthropicBlocks(msg.Parts, true)
+			replay, found := anthropicReplayFromParts(msg.Parts)
+			blocks := buildAnthropicAssistantBlocks(msg.Parts, replay.Blocks, found)
 			if len(blocks) > 0 {
+				out = history.replay(out, replay.Tools)
 				out = append(out, anthropicMessage{Role: "assistant", Content: blocks})
 			}
 		}
@@ -112,7 +120,8 @@ func buildAnthropicBlocks(parts []core.Part, allowToolUse bool) []anthropicBlock
 	for _, part := range parts {
 		switch part.Type {
 		case core.PartText, core.PartFile:
-			if allowToolUse && part.ReasoningEncryptedContent != "" {
+			// A recorded block layout is replayed by buildAnthropicAssistantBlocks.
+			if allowToolUse && part.ReasoningEncryptedContent != "" && !isAnthropicReplayEnvelope(part.ReasoningEncryptedContent) {
 				blocks = append(blocks, &anthropicThinkingBlock{Type: "thinking", Signature: part.ReasoningEncryptedContent, Thinking: part.ReasoningContent})
 			}
 			if part.Text != "" {
@@ -127,7 +136,7 @@ func buildAnthropicBlocks(parts []core.Part, allowToolUse bool) []anthropicBlock
 			}
 		case core.PartToolCall:
 			if allowToolUse && part.ToolCall != nil {
-				blocks = append(blocks, &anthropicToolUseBlock{Type: "tool_use", ID: part.ToolCall.ID, Name: part.ToolCall.Name, Input: anthropicToolInput(part.ToolCall.Arguments)})
+				blocks = append(blocks, anthropicToolUseFromCall(part.ToolCall))
 			}
 		case core.PartToolResult:
 			if part.ToolResult != nil {

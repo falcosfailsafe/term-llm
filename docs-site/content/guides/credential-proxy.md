@@ -1911,9 +1911,8 @@ returned in `X-Term-LLM-Proxy-Request-ID`), containing:
   bounded header previews from the client, after the proxy applies upstream
   credentials, and from the upstream response. Compare the first two to see
   whether the proxy substituted a credential. Bearer tokens show at most their
-  first three characters; short or malformed tokens, cookies, API keys, session
-  IDs and other sensitive values stay redacted. A few diagnostic values, such as
-  `Content-Type`, `User-Agent`, and `X-Opencode-Client`, are shown when available.
+  first three characters. Other values are shown unless the header name looks
+  sensitive; see [Choose which header values are hidden](#choose-which-header-values-are-hidden).
 - For upgraded WebSockets, `websocket-client.frames` and
   `websocket-server.frames`: raw wire frames, **not decoded JSON messages**.
 - `manifest.json`: bounded metadata, response format, reported model/usage when
@@ -1921,8 +1920,8 @@ returned in `X-Term-LLM-Proxy-Request-ID`), containing:
   While active, files may grow and the manifest is preliminary. `finished` means
   capture finalization, **not** proof of a complete payload; inspect those flags.
 
-No full credential values, cookies, or query strings are recorded in the header
-previews; bodies are not redacted, decompressed, replayed or pre-read. Captures describe consumed
+The proxy's own credentials are never recorded in full in header previews.
+Bodies are not redacted, decompressed, replayed or pre-read. Captures describe consumed
 transport bytes, not proof that all upstream work reached the client. Capture
 failures do not fail forwarding. Local pre-dispatch denials are not captured.
 To inspect one request, expand its row in **Requests** and choose **View raw
@@ -1940,6 +1939,46 @@ Only this fixed archive and allowlisted capture files can be inspected; this is
 not a general log-file browser. Normal request exports still exclude bodies.
 Debug inspection requires the same authenticated administrator session and
 same-origin protections as other administration; capture changes require CSRF.
+
+#### Choose which header values are hidden
+
+Header summaries hide a value when the header **name** matches a pattern. To see
+or change the patterns, open **Debug → Hidden header values**. Enter one regular
+expression per line ([RE2 syntax](https://github.com/google/re2/wiki/Syntax)).
+Patterns ignore case and match anywhere in the name. The defaults are:
+
+```text
+auth
+cookie
+credential
+csrf
+xsrf
+jwt
+oidc
+key
+otp$
+pass(word|wd|phrase)
+secret
+session
+signature
+token([^s]|$)
+```
+
+For example, add `^x-employee` to hide more, or remove `session` to show session
+IDs. An empty list hides no names. **Restore defaults** fills in the original
+list for you to review and save. Changes apply to new requests, survive restarts
+and don't alter existing captures. These patterns aren't part of the
+proxy YAML or its exports.
+
+Whatever the patterns, summaries hide the header carrying the client's proxy
+credential and any header your proxy configuration sets, and shorten
+`Authorization` as described above. In values that are shown, known proxy
+secrets and recognizable credentials are replaced with `[redacted]`. That check
+is best effort: if a client sends a secret under an ordinary-looking name, add
+the name to the list. Repeated headers are joined with commas, and `…` marks a
+value cut at 2,000 bytes.
+
+#### Capture limits
 
 Defaults are **4 MiB per body/WebSocket direction**, **2,560 MiB (2.5 GiB) archive bytes** and
 **1,000 request captures**. Override byte limits with

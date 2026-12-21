@@ -168,3 +168,16 @@ Migration 78 adds the column with an empty default and no historical backfill.
 Read-only opens of v77 leave the selection unknown. The previous binary rejects
 v78 for writes; stop older writers before upgrading and restore a backup to
 downgrade.
+
+## Prompt cache lifetime (schema 83)
+
+`session_prompt_cache` holds one row per chat that used `/cache` or sent a
+request on a model with a selectable cache lifetime: the chosen mode (empty
+follows `prompt_cache` in the config), the start of its last request, and whether
+a request ever followed a pause longer than five minutes. It is separate from
+`sessions` because every such request updates it, and those writes must not bump
+session revisions. Forks copy the row.
+
+`session_model_usage.cache_write_1h_tokens` is the part of `cache_write_tokens`
+billed at the one-hour rate. Earlier rows keep zero, which is correct: nothing
+wrote one-hour caches before v83. Read-only opens of v82 report zero.

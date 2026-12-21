@@ -204,6 +204,7 @@ type Capabilities struct {
 	SupportsToolChoice      bool // Provider supports tool_choice to force specific tool use
 	ManagesOwnContext       bool // Provider manages its own context window (skip compaction)
 	InlineToolLoop          bool // Provider completes its MCP/tool loop inside one Stream invocation
+	ExtendedPromptCache     bool // Provider can keep a prompt cache for an hour (see WithPromptCacheLifetime)
 	OrderedInlineToolEvents bool // Provider requires streamed text/tool/text order preserved in persisted assistant parts
 }
 

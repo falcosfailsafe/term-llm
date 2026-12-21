@@ -461,3 +461,20 @@ func withAggregate(entry UsageEntry) UsageEntry {
 	entry.PreAggregated = true
 	return entry
 }
+
+func TestOneHourCacheWritesCostTwiceTheInputPrice(t *testing.T) {
+	fetcher := NewPricingFetcher()
+	fetcher.cacheDir = t.TempDir()
+	fetcher.httpClient = nil
+	for _, aggregated := range []bool{false, true} {
+		cost, err := fetcher.CalculateCostLocal(UsageEntry{
+			Model: "opus", CacheWriteTokens: 1_000_000, CacheWrite1hTokens: 400_000, PreAggregated: aggregated,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := 0.6*6.25 + 0.4*10; math.Abs(cost-want) > 1e-9 {
+			t.Fatalf("aggregated=%v cost = %g, want %g", aggregated, cost, want)
+		}
+	}
+}

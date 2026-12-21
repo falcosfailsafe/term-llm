@@ -289,16 +289,7 @@ func (m *Model) recordDurableModelUsage(ctx context.Context, sessionID, model st
 	if m.store == nil || sessionID == "" || u.BillableCountersZero() {
 		return
 	}
-	_ = m.store.RecordModelUsage(ctx, sessionID, session.ModelUsage{
-		Model:             model,
-		Kind:              kind,
-		InputTokens:       u.InputTokens,
-		OutputTokens:      u.OutputTokens,
-		CachedInputTokens: u.CachedInputTokens,
-		CacheWriteTokens:  u.CacheWriteTokens,
-		LLMTurns:          llmTurns,
-		ToolCalls:         toolCalls,
-	})
+	_ = m.store.RecordModelUsage(ctx, sessionID, session.NewModelUsage(model, kind, u, llmTurns, toolCalls))
 }
 
 // recordDurableTurnUsage records one completed assistant turn: the aggregate
@@ -392,7 +383,7 @@ func (m *Model) recordCompactionUsage(ctx context.Context, sessionID, model stri
 	if m.stats == nil {
 		m.stats = ui.NewSessionStats()
 	}
-	m.stats.AddCompactionUsageForModel(model, u.InputTokens, u.OutputTokens, u.CachedInputTokens, u.CacheWriteTokens)
+	m.stats.AddCompactionUsageForModel(model, u)
 	if !u.BillableCountersZero() && m.store != nil && sessionID != "" {
 		if err := m.store.UpdateMetrics(ctx, sessionID, 0, 0, u.InputTokens, u.OutputTokens, u.CachedInputTokens, u.CacheWriteTokens); err == nil {
 			m.recordDurableModelUsage(ctx, sessionID, model, session.ModelUsageCompaction, u, 1, 0)

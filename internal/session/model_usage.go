@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/term-llm/term-llm/internal/llm/core"
+	"github.com/term-llm/term-llm/internal/session/modelusagedb"
 )
 
 // ModelUsageKind classifies why a model was billed inside a session.
@@ -33,14 +36,15 @@ const UnknownUsageModel = "unknown"
 // model spent what, and a session's own model is invisible in any per-model
 // breakdown. These rows carry the attribution that bucket loses.
 type ModelUsage struct {
-	Model             string         `json:"model"`
-	Kind              ModelUsageKind `json:"kind"`
-	InputTokens       int            `json:"input_tokens"`
-	OutputTokens      int            `json:"output_tokens"`
-	CachedInputTokens int            `json:"cached_input_tokens"`
-	CacheWriteTokens  int            `json:"cache_write_tokens"`
-	LLMTurns          int            `json:"llm_turns"`
-	ToolCalls         int            `json:"tool_calls"`
+	Model              string         `json:"model"`
+	Kind               ModelUsageKind `json:"kind"`
+	InputTokens        int            `json:"input_tokens"`
+	OutputTokens       int            `json:"output_tokens"`
+	CachedInputTokens  int            `json:"cached_input_tokens"`
+	CacheWriteTokens   int            `json:"cache_write_tokens"`
+	CacheWrite1hTokens int            `json:"cache_write_1h_tokens,omitempty"` // Part of CacheWriteTokens
+	LLMTurns           int            `json:"llm_turns"`
+	ToolCalls          int            `json:"tool_calls"`
 	// LLMMS and ToolMS are the model and tool time this attribution spent.
 	// Runtime timing dies with the runtime, so a resumed session can only report
 	// how long its work took if the durable rows carry it.
@@ -79,6 +83,7 @@ func (u ModelUsage) normalized() ModelUsage {
 	u.OutputTokens = max(0, u.OutputTokens)
 	u.CachedInputTokens = max(0, u.CachedInputTokens)
 	u.CacheWriteTokens = max(0, u.CacheWriteTokens)
+	u.CacheWrite1hTokens = min(max(0, u.CacheWrite1hTokens), u.CacheWriteTokens)
 	u.LLMTurns = max(0, u.LLMTurns)
 	u.ToolCalls = max(0, u.ToolCalls)
 	u.LLMMS = max(0, u.LLMMS)
@@ -86,27 +91,14 @@ func (u ModelUsage) normalized() ModelUsage {
 	return u
 }
 
-// modelUsageSchemaV58 is applied as the v58 migration, as part of the canonical
-// schema for fresh databases, and again by the v59 migration for databases that
-// reached 58 without it. It carries the v59 timing columns too, so the v59
-// migration only has to ALTER a table that predates them.
-const modelUsageSchemaV58 = `
-CREATE TABLE IF NOT EXISTS session_model_usage (
- session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
- model TEXT NOT NULL,
- kind TEXT NOT NULL,
- input_tokens INTEGER NOT NULL DEFAULT 0,
- output_tokens INTEGER NOT NULL DEFAULT 0,
- cached_input_tokens INTEGER NOT NULL DEFAULT 0,
- cache_write_tokens INTEGER NOT NULL DEFAULT 0,
- llm_turns INTEGER NOT NULL DEFAULT 0,
- tool_calls INTEGER NOT NULL DEFAULT 0,
- llm_ms INTEGER NOT NULL DEFAULT 0,
- tool_ms INTEGER NOT NULL DEFAULT 0,
- updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
- PRIMARY KEY(session_id, model, kind)
-);
-`
+// NewModelUsage attributes u to model, with the turns and tool calls behind it.
+func NewModelUsage(model string, kind ModelUsageKind, u core.Usage, llmTurns, toolCalls int) ModelUsage {
+	return ModelUsage{
+		Model: model, Kind: kind, InputTokens: u.InputTokens, OutputTokens: u.OutputTokens,
+		CachedInputTokens: u.CachedInputTokens, CacheWriteTokens: u.CacheWriteTokens, CacheWrite1hTokens: u.CacheWrite1hTokens,
+		LLMTurns: llmTurns, ToolCalls: toolCalls,
+	}
+}
 
 // RecordModelUsage accumulates one model's share of a session's spend.
 // It is additive and idempotent per call, never a replacement, so concurrent
@@ -120,24 +112,9 @@ func (s *SQLiteStore) RecordModelUsage(ctx context.Context, sessionID string, us
 		return nil
 	}
 	return retryOnBusy(ctx, 5, func() error {
-		_, err := s.db.ExecContext(ctx, `
-			INSERT INTO session_model_usage (
-			       session_id, model, kind,
-			       input_tokens, output_tokens, cached_input_tokens, cache_write_tokens,
-			       llm_turns, tool_calls, llm_ms, tool_ms, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(session_id, model, kind) DO UPDATE SET
-			       input_tokens = input_tokens + excluded.input_tokens,
-			       output_tokens = output_tokens + excluded.output_tokens,
-			       cached_input_tokens = cached_input_tokens + excluded.cached_input_tokens,
-			       cache_write_tokens = cache_write_tokens + excluded.cache_write_tokens,
-			       llm_turns = llm_turns + excluded.llm_turns,
-			       tool_calls = tool_calls + excluded.tool_calls,
-			       llm_ms = llm_ms + excluded.llm_ms,
-			       tool_ms = tool_ms + excluded.tool_ms,
-			       updated_at = excluded.updated_at`,
+		_, err := s.db.ExecContext(ctx, modelusagedb.RecordSQL,
 			sessionID, usage.Model, string(usage.Kind),
-			usage.InputTokens, usage.OutputTokens, usage.CachedInputTokens, usage.CacheWriteTokens,
+			usage.InputTokens, usage.OutputTokens, usage.CachedInputTokens, usage.CacheWriteTokens, usage.CacheWrite1hTokens,
 			usage.LLMTurns, usage.ToolCalls, usage.LLMMS, usage.ToolMS, time.Now())
 		if err != nil {
 			return fmt.Errorf("record model usage: %w", err)
@@ -155,13 +132,7 @@ func (s *SQLiteStore) ListModelUsage(ctx context.Context, sessionID string) ([]M
 	}
 	// The primary key's leading column serves the session lookup, so no extra
 	// index is carried for it.
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT model, kind, input_tokens, output_tokens, cached_input_tokens,
-		       cache_write_tokens, llm_turns, tool_calls, llm_ms, tool_ms
-		FROM session_model_usage
-		WHERE session_id = ?
-		ORDER BY (input_tokens + output_tokens + cached_input_tokens + cache_write_tokens) DESC,
-		         model ASC, kind ASC`, sessionID)
+	rows, err := s.db.QueryContext(ctx, modelusagedb.ListSQL(s.db, s.ReadOnly()), sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("list model usage: %w", err)
 	}
@@ -172,7 +143,7 @@ func (s *SQLiteStore) ListModelUsage(ctx context.Context, sessionID string) ([]M
 		var entry ModelUsage
 		var kind string
 		if err := rows.Scan(&entry.Model, &kind, &entry.InputTokens, &entry.OutputTokens,
-			&entry.CachedInputTokens, &entry.CacheWriteTokens, &entry.LLMTurns, &entry.ToolCalls,
+			&entry.CachedInputTokens, &entry.CacheWriteTokens, &entry.CacheWrite1hTokens, &entry.LLMTurns, &entry.ToolCalls,
 			&entry.LLMMS, &entry.ToolMS); err != nil {
 			return nil, fmt.Errorf("scan model usage: %w", err)
 		}

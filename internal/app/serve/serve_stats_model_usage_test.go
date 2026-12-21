@@ -574,10 +574,7 @@ func TestDelegatedCostIsCountedOnceAcrossBothRecordings(t *testing.T) {
 // costOf prices one recorded entry the way the report does.
 func costOf(t *testing.T, entry session.ModelUsage) float64 {
 	t.Helper()
-	cost, _ := aggregateCost(entry.Model, webSessionMetrics{
-		InputTokens: entry.InputTokens, OutputTokens: entry.OutputTokens,
-		CachedInputTokens: entry.CachedInputTokens, CacheWriteTokens: entry.CacheWriteTokens,
-	})
+	cost, _ := aggregateCost(entry.Model, entryUsage(entry))
 	if cost == nil {
 		t.Fatalf("no price for %s", entry.Model)
 	}

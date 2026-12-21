@@ -15,6 +15,7 @@ import (
 	"github.com/term-llm/term-llm/internal/session/agentrundb"
 	"github.com/term-llm/term-llm/internal/session/branchtree"
 	"github.com/term-llm/term-llm/internal/session/codecelldb"
+	"github.com/term-llm/term-llm/internal/session/promptcachedb"
 )
 
 // GetBranchByIdempotencyKey returns an already-materialized child without
@@ -253,7 +254,8 @@ func (s *SQLiteStore) CreateBranch(ctx context.Context, sourceSessionID string, 
 }
 
 // copyBranchInheritance carries workspace grants and reserves the source's
-// agent handles and script cell IDs so copied history cannot be retargeted.
+// agent handles and script cell IDs so copied history cannot be retargeted. It
+// also copies the prompt cache setting.
 func (s *SQLiteStore) copyBranchInheritance(ctx context.Context, q sqliteExecer, childID, sourceSessionID string) error {
 	if _, err := q.ExecContext(ctx, branchtree.CopyWorkspaceGrantsSQL, childID, sourceSessionID); err != nil {
 		return fmt.Errorf("copy branch workspace grants: %w", err)
@@ -263,10 +265,13 @@ func (s *SQLiteStore) copyBranchInheritance(ctx context.Context, q sqliteExecer,
 			return fmt.Errorf("reserve branch agent handles: %w", err)
 		}
 	}
-	if s.hasCodeCellIDs {
-		return codecelldb.Inherit(ctx, q, childID, sourceSessionID)
+	if !s.hasCodeCellIDs { // not a current schema, so no prompt cache settings either
+		return nil
 	}
-	return nil
+	if err := codecelldb.Inherit(ctx, q, childID, sourceSessionID); err != nil {
+		return err
+	}
+	return promptcachedb.Inherit(ctx, q, childID, sourceSessionID)
 }
 
 func (s *SQLiteStore) insertBranchSession(ctx context.Context, q sqliteExecer, sourceSessionID, childID string, now time.Time, childCompactionSeq, childCompactionCount int) error {

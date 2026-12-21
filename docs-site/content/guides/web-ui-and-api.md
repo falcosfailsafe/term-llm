@@ -485,6 +485,10 @@ curl -X POST "$BASE/ui/v1/sessions/$SESSION_ID/runtime/goal" \
 
 Supported actions are `set`, `edit`, `pause`, `resume`, and `clear`. `GET /ui/v1/sessions/:id/state` includes `goal` (or `null`) so clients can render status and token usage.
 
+## Claude prompt cache lifetime
+
+`GET /ui/v1/sessions/:id/runtime/cache` returns a chat's `mode` (`auto`, `5m`, or `1h`), the `active` lifetime for its next request (`5m` or `1h`), and a `message` to display. `POST` the same path with `{"mode":"1h"}` to change it. Models without a selectable lifetime and subagent sessions return `409`. See [Prompt cache lifetime](/reference/providers-and-models/#prompt-cache-lifetime) for costs.
+
 ## Steering a running response
 
 During a response, **Enter** queues guidance for the next safe boundary. Accepted messages appear in order. Use **Remove** to withdraw one before consumption. See also [terminal steering](/guides/usage/#steering-a-running-conversation).

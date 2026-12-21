@@ -5,9 +5,6 @@
     "accept": [
       "application/json"
     ],
-    "anthropic-beta": [
-      "context-1m-2025-08-07"
-    ],
     "anthropic-version": [
       "2023-06-01"
     ],

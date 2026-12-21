@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/term-llm/term-llm/internal/llm/core"
+	"github.com/term-llm/term-llm/internal/llm/excerpt"
 )
 
 const (
@@ -658,19 +659,19 @@ func buildPreviousTurnsBlock(messages []core.Message, budget int) string {
 	budget = min(budget, maxPreviousTurnsChars)
 	minimal := previousTurnsOpen + strings.TrimPrefix(previousTurnsClose, "\n")
 	if budget <= runeLen(minimal) {
-		return truncateVisible(minimal, budget)
+		return excerpt.Truncate(minimal, budget)
 	}
 
 	bodyBudget := budget - runeLen(previousTurnsOpen) - runeLen(previousTurnsClose)
 	if bodyBudget <= 0 {
-		return truncateVisible(minimal, budget)
+		return excerpt.Truncate(minimal, budget)
 	}
 
 	body := renderRecentPreviousTurns(previousTurnEntries(messages), bodyBudget)
 	if strings.TrimSpace(body) == "" {
 		return minimal
 	}
-	body = strings.TrimRight(truncateVisible(body, bodyBudget), "\n")
+	body = strings.TrimRight(excerpt.Truncate(body, bodyBudget), "\n")
 	return previousTurnsOpen + body + previousTurnsClose
 }
 
@@ -723,7 +724,7 @@ func previousTurnEntries(messages []core.Message) []previousTurnEntry {
 		}
 		for _, part := range msg.Parts {
 			if part.ToolCall != nil {
-				if summary := compactToolCallSummary(part.ToolCall); summary != "" {
+				if summary := excerpt.ToolCallSummary(part.ToolCall); summary != "" {
 					entry.toolCalls = append(entry.toolCalls, summary)
 				}
 			}
@@ -779,7 +780,7 @@ func renderRecentPreviousTurns(entries []previousTurnEntry, bodyBudget int) stri
 			return
 		}
 		if runeLen(rendered) > remaining {
-			rendered = truncateVisible(rendered, remaining)
+			rendered = excerpt.Truncate(rendered, remaining)
 		}
 		// When the budget is tiny, prefer a truncated latest user turn over an
 		// empty block. Otherwise skip fragments that are too small to be useful.
@@ -856,7 +857,7 @@ func renderPreviousTurnEntry(entry previousTurnEntry, maxChars int) string {
 	var sections []string
 	if strings.TrimSpace(entry.text) != "" && entry.role != core.RoleTool {
 		textCap := previousTurnTextCap(entry, maxChars)
-		text := truncateVisible(normalizeSnippetText(entry.text), textCap)
+		text := excerpt.Truncate(excerpt.Normalize(entry.text), textCap)
 		sections = append(sections, formatPreviousTurnBlock(entry.label, text))
 	}
 	if len(entry.toolCalls) > 0 {
@@ -866,7 +867,7 @@ func renderPreviousTurnEntry(entry previousTurnEntry, maxChars int) string {
 		sections = append(sections, formatPreviousTurnList("tool results", entry.toolResults, 6))
 	}
 	if strings.TrimSpace(entry.text) != "" && entry.role == core.RoleTool && len(entry.toolResults) == 0 {
-		text := truncateVisible(normalizeSnippetText(entry.text), previousTurnTextCap(entry, maxChars))
+		text := excerpt.Truncate(excerpt.Normalize(entry.text), previousTurnTextCap(entry, maxChars))
 		sections = append(sections, formatPreviousTurnBlock("tool", text))
 	}
 
@@ -874,7 +875,7 @@ func renderPreviousTurnEntry(entry previousTurnEntry, maxChars int) string {
 	if rendered == "" {
 		return ""
 	}
-	return truncateVisible(rendered, maxChars)
+	return excerpt.Truncate(rendered, maxChars)
 }
 
 func previousTurnTextCap(entry previousTurnEntry, maxChars int) int {
@@ -915,7 +916,7 @@ func roleLabel(role core.Role) string {
 }
 
 func formatPreviousTurnBlock(label, text string) string {
-	text = normalizeSnippetText(text)
+	text = excerpt.Normalize(text)
 	if text == "" {
 		return ""
 	}
@@ -935,11 +936,11 @@ func formatPreviousTurnList(label string, items []string, limit int) string {
 			lines = append(lines, fmt.Sprintf("  - ... %d more", len(items)-limit))
 			break
 		}
-		item = normalizeSnippetText(item)
+		item = excerpt.Normalize(item)
 		if item == "" {
 			continue
 		}
-		lines = append(lines, "  - "+truncateVisible(singleLine(item), 360))
+		lines = append(lines, "  - "+excerpt.Truncate(excerpt.SingleLine(item), 360))
 	}
 	if len(lines) == 0 {
 		return ""
@@ -953,13 +954,4 @@ func indentPreviousTurnText(text string) string {
 		lines[i] = "  " + line
 	}
 	return strings.Join(lines, "\n")
-}
-
-func singleLine(text string) string {
-	text = normalizeSnippetText(text)
-	text = strings.ReplaceAll(text, "\n", " ")
-	for strings.Contains(text, "  ") {
-		text = strings.ReplaceAll(text, "  ", " ")
-	}
-	return strings.TrimSpace(text)
 }

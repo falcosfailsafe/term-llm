@@ -13,7 +13,7 @@ func (s *Service) debugTransport(base http.RoundTripper, c *payloadCapture, r *h
 	}
 	token := callerCredential(r.Header, auth.Header, auth.Prefix)
 	transport := debugheaders.Transport{
-		Base: base, CallerHeader: auth.Header, Substitutions: headers,
+		Base: base, CallerHeader: auth.Header, Substitutions: headers, Names: s.debugNames.Active(),
 		Redact:  func(value string) string { return s.redactPath(url.PathEscape(value), token, snap) },
 		Observe: func(file string, data []byte) { c.observe(file, data, true, false, false) },
 	}

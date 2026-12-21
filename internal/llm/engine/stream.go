@@ -302,10 +302,7 @@ func (s *callbackStream) Recv() (core.Event, error) {
 		s.text.WriteString(event.Text)
 	}
 	if event.Type == core.EventUsage && event.Use != nil {
-		s.metrics.InputTokens += event.Use.InputTokens
-		s.metrics.OutputTokens += event.Use.OutputTokens
-		s.metrics.CachedInputTokens += event.Use.CachedInputTokens
-		s.metrics.CacheWriteTokens += event.Use.CacheWriteTokens
+		s.metrics.AddUsage(*event.Use)
 	}
 	if event.Type == core.EventReasoningDelta {
 		internalreasoning.AppendStreamItemText(s.reasoning, &s.reasoningTextItemID, event.Text, event.ReasoningItemID)

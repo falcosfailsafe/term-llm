@@ -83,6 +83,9 @@ func TestRouteAllowedDefaultDeny(t *testing.T) {
 		{http.MethodPatch, "/v1/sessions/s1/nested/mcp", false},
 		{http.MethodPost, "/v1/sessions/s1/runtime/goal", true},
 		{http.MethodPost, "/v1/sessions/s1/extra/runtime/goal", false},
+		// The cache lifetime changes what the host pays, so only the host sets it.
+		{http.MethodGet, "/v1/sessions/s1/runtime/cache", false},
+		{http.MethodPost, "/v1/sessions/s1/runtime/cache", false},
 		{http.MethodPost, "/v1/linked-uploads", true},
 		{http.MethodPost, "/v1/linked-uploads/extra", false},
 		{http.MethodGet, "/v1/linked-uploads", false},

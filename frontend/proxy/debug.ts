@@ -1,4 +1,5 @@
 import type { ProxyClient, ProxyDebugCapture } from '../src/api/proxy-client';
+import { hiddenHeadersEditor } from './debug-hidden-headers';
 import { capturePreview, runWhileLive } from './debug-preview';
 import { byteValue } from './bytes';
 import {
@@ -46,6 +47,8 @@ export function debugView(api: ProxyClient, context: UIContext) {
     void load();
   });
   const toolbar = actions(toggle, refresh);
+  const live = () => !disposed && view.isConnected;
+  const hiddenHeaders = hiddenHeadersEditor(api, context, live);
   const view = card(
     'Debug',
     status,
@@ -53,11 +56,11 @@ export function debugView(api: ProxyClient, context: UIContext) {
     directory,
     el('p', quota),
     toolbar,
+    hiddenHeaders.element,
     field('Capture', capture),
     details,
     viewer.element,
   );
-  const live = () => !disposed && view.isConnected;
   function showStatus(state: Awaited<ReturnType<ProxyClient['debug']>>) {
     enabled = state.enabled;
     chunk = state.preview_limit_bytes || 65536;
@@ -73,6 +76,7 @@ export function debugView(api: ProxyClient, context: UIContext) {
     );
     directory.textContent = `Archive: ${state.directory || 'Not created'}`;
     toggle.textContent = enabled ? 'Disable capture' : 'Enable capture';
+    hiddenHeaders.show(state);
     loaded = true;
   }
   async function load() {

@@ -132,7 +132,8 @@ var providerPrefixes = []string{
 //
 // The bare aliases follow the CLI's current model, so they track the current
 // generation; superseded generations keep their own rates so historical
-// sessions are not repriced. Cache writes use the 5-minute TTL.
+// sessions are not repriced. Cache writes use the 5-minute TTL; one-hour
+// writes are priced by calculateCostWithPricing.
 var (
 	// Opus 5 and 4.8, verified 2026-09-14.
 	claudeOpusPricing = anthropicPricing(5, 6.25, 0.50, 25)
@@ -546,7 +547,13 @@ func (p *PricingFetcher) CalculateCost(entry UsageEntry) (float64, error) {
 	return calculateCostWithPricing(entry, pricing), nil
 }
 
+// oneHourCacheWriteInputMultiple is Claude's price for a one-hour cache write,
+// relative to ordinary input. Price tables only list the five-minute rate.
+const oneHourCacheWriteInputMultiple = 2
+
 func calculateCostWithPricing(entry UsageEntry, pricing ModelPricing) float64 {
+	oneHourWrites := min(max(0, entry.CacheWrite1hTokens), entry.CacheWriteTokens)
+	shortWrites := entry.CacheWriteTokens - oneHourWrites
 	// Summed counters carry no request boundaries, so no tier can be attributed
 	// to them: pricing a session's whole history as one enormous request would
 	// inflate every tiered model by its long-context multiple. Base rates are
@@ -573,7 +580,8 @@ func calculateCostWithPricing(entry UsageEntry, pricing ModelPricing) float64 {
 		}
 		return float64(entry.InputTokens)*price(pricing.InputCostPerToken, pricing.InputCostPerTokenAbove200k) +
 			float64(entry.OutputTokens)*price(pricing.OutputCostPerToken, pricing.OutputCostPerTokenAbove200k) +
-			float64(entry.CacheWriteTokens)*price(pricing.CacheCreationInputTokenCost, pricing.CacheCreationCostAbove200k) +
+			float64(shortWrites)*price(pricing.CacheCreationInputTokenCost, pricing.CacheCreationCostAbove200k) +
+			float64(oneHourWrites)*price(pricing.InputCostPerToken, pricing.InputCostPerTokenAbove200k)*oneHourCacheWriteInputMultiple +
 			float64(entry.CacheReadTokens)*price(pricing.CacheReadInputTokenCost, pricing.CacheReadCostAbove200k)
 	}
 
@@ -595,10 +603,15 @@ func calculateCostWithPricing(entry UsageEntry, pricing ModelPricing) float64 {
 
 	// Cache write tokens
 	cost += calculateTieredCost(
-		entry.CacheWriteTokens,
+		shortWrites,
 		pricing.CacheCreationInputTokenCost,
 		pricing.CacheCreationCostAbove200k,
 	)
+	cost += calculateTieredCost(
+		oneHourWrites,
+		pricing.InputCostPerToken,
+		pricing.InputCostPerTokenAbove200k,
+	) * oneHourCacheWriteInputMultiple
 
 	// Cache read tokens
 	cost += calculateTieredCost(

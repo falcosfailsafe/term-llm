@@ -390,7 +390,7 @@ func (p *Planner) PrepareTurn(_ context.Context, provider core.Provider, req *co
 			return "", fmt.Errorf("tool_search cannot be forced after the discovery cutoff")
 		}
 	} else if attempt == searchCutoff-1 && hasTool(req.Tools, ToolSearchName) && !messagesContain(req.Messages, "Use tool_search before the discovery cutoff") {
-		req.Messages = append(req.Messages, core.SystemText("Use tool_search now if another capability must be loaded; discovery closes before the answer-only final attempt."))
+		req.Messages = append(req.Messages, core.DeveloperText("Use tool_search now if another capability must be loaded; discovery closes before the answer-only final attempt."))
 	}
 	p.mu.Lock()
 	if p.runs[runID] == key {

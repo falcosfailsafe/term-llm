@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/term-llm/term-llm/internal/app/proxy/debugheaders"
 )
 
 const DefaultDebugPayloadMaxTotalBytes int64 = 2560 << 20
@@ -146,13 +148,14 @@ type payloadDebugStatus struct {
 	RecordCount       int    `json:"record_count"`
 	RecordLimit       int    `json:"record_limit"`
 	PreviewLimitBytes int    `json:"preview_limit_bytes"`
+	debugheaders.NameSettings
 }
 
 func (s *Service) payloadDebugStatus() (payloadDebugStatus, error) {
 	s.debugMu.Lock()
 	defer s.debugMu.Unlock()
 	perStream, total, err := debugPayloadLimits(s.opts)
-	status := payloadDebugStatus{Directory: s.payloadDebugDirectory(), MaxBytesPerStream: perStream, MaxTotalBytes: total, RecordLimit: debugRecordLimit, PreviewLimitBytes: debugPreviewLimit}
+	status := payloadDebugStatus{Directory: s.payloadDebugDirectory(), MaxBytesPerStream: perStream, MaxTotalBytes: total, RecordLimit: debugRecordLimit, PreviewLimitBytes: debugPreviewLimit, NameSettings: s.debugNames.Settings()}
 	if err != nil {
 		return status, err
 	}

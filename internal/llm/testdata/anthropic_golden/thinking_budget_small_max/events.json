@@ -52,6 +52,11 @@
       "text": " I can help you with?"
     },
     {
+      "type": "reasoning_delta",
+      "reasoning_kind": "encrypted",
+      "encrypted": "term-llm.anthropic.blocks.v1:{\"blocks\":[{\"type\":\"thinking\",\"thinking\":\"The user is asking me to say hi. This is a simple, friendly greeting request.\",\"signature\":\"EuYCCrYBCBIYAipALS6lFhvPr+Wxe5mfvqy6WrWF1kX/aeAQ/sReqtSXJngHjw1QmXSsCY4s6DYfytfu9DY7FfcpMHxkKx5/HSnBmjIYY2xhdWRlLW9wdXMtNC01LTIwMjUxMTAxOABCCHRoaW5raW5nWiQxZjVmNDY0Yy1iMWZiLTQzOTItODNkNC1iMjhmMzExYjJmYjWaARoKGGNsYXVkZS1vcHVzLTQtNS0yMDI1MTEwMagB/qix1gYSDKI8pnMt6zfFSaUuDhoMuklyDQKCCGqvNtqxIjDLfDRx6FfIqPyzkUWt17HgfmS76chtjMeklM4QFaFg8pwnVmCwKqCKRiZixEg0j+4qXZqjrdpKq1ckrMeSHOZhecwk0WMqmHnyGtmMsMS9FB7hBu1ITWTNhaaPvwzZw/GpJ+8EvYYH7pYb34m5y7y10NzlqfC7jTp906Uo5tbApcjEmhRjVAtLmz+bGlh8fxgB\"},{\"type\":\"text\",\"text_bytes\":68}]}"
+    },
+    {
       "type": "usage",
       "usage": {
         "InputTokens": 39,

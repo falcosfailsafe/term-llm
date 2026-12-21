@@ -149,7 +149,7 @@ func (m *Model) dispatchFeatureUpdate(message tea.Msg, cmds *[]tea.Cmd) (tea.Mod
 	case shareDoneMsg:
 		return handledUpdate(m.handleShareDone(msg))
 
-	case geminiPickerRefreshedMsg:
+	case modelPickerRefreshedMsg:
 		m.updateModelPicker(msg)
 		return m, nil, true
 

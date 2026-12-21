@@ -347,6 +347,70 @@ describe('debug capture viewer', () => {
   });
 });
 
+describe('hidden header patterns', () => {
+  const label = 'Hide values when the header name matches';
+  async function editor(hidden = ['auth', 'secret']) {
+    const view = setup();
+    vi.mocked(view.api.debug).mockResolvedValue({
+      enabled: false,
+      directory: '/private/captures',
+      hidden_headers: hidden,
+      default_hidden_headers: ['auth', 'secret'],
+    });
+    const put = vi
+      .spyOn(view.api, 'setDebugHiddenHeaders')
+      .mockImplementation(async (patterns) => ({
+        enabled: false,
+        directory: '/private/captures',
+        hidden_headers: patterns,
+      }));
+    await ready(view.root);
+    const draft = getByLabelText<HTMLTextAreaElement>(view.root, label);
+    const save = getByRole(view.root, 'button', { name: 'Save patterns', hidden: true });
+    const reset = getByRole(view.root, 'button', { name: 'Restore defaults', hidden: true });
+    const type = (value: string) => fireEvent.input(draft, { target: { value } });
+    return { ...view, put, draft, save, reset, type };
+  }
+
+  it('lists the active patterns and saves edits without blank lines', async () => {
+    const { draft, save, reset, type, put, context } = await editor();
+    expect(draft).toHaveValue('auth\nsecret');
+    expect(save).toBeDisabled();
+    expect(reset).toBeDisabled();
+    type('auth\n\n  ^x-employee  ');
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
+    await waitFor(() => expect(draft).toHaveValue('auth\n^x-employee'));
+    expect(put).toHaveBeenCalledExactlyOnceWith(['auth', '^x-employee']);
+    await waitFor(() => expect(save).toBeDisabled());
+    expect(context.announce).toHaveBeenCalledWith(
+      'Header patterns saved. Applies to new captures.',
+    );
+  });
+
+  it('restores defaults for review before saving, and can hide no names', async () => {
+    const { draft, save, reset, type, put } = await editor(['custom']);
+    fireEvent.click(reset);
+    expect(draft).toHaveValue('auth\nsecret');
+    expect(put).not.toHaveBeenCalled();
+    type('');
+    fireEvent.click(save);
+    await waitFor(() => expect(put).toHaveBeenCalledExactlyOnceWith([]));
+  });
+
+  it('keeps an unsaved or rejected edit', async () => {
+    const { root, api, draft, save, type, put, errors } = await editor();
+    put.mockRejectedValue(new ProxyAPIError(400, 'Invalid pattern 1'));
+    type('auth(');
+    fireEvent.click(save);
+    await waitFor(() => expect(errors).toHaveBeenCalledOnce());
+    fireEvent.click(getByRole(root, 'button', { name: 'Refresh captures' }));
+    await waitFor(() => expect(api.debugCaptures).toHaveBeenCalledTimes(2));
+    expect(draft).toHaveValue('auth(');
+    expect(save).toBeEnabled();
+  });
+});
+
 describe('debug admin transport', () => {
   it('uses session credentials, CSRF on writes, no-store reads, and explicit acknowledgement only when enabling', async () => {
     const fetcher = vi
@@ -365,6 +429,7 @@ describe('debug admin transport', () => {
     await api.debugFile('a/b ?#', 'request.body');
     await api.debugCapture('a/b ?#');
     await api.debugFile('capture', 'websocket-client.frames', 71321, 32768, 'decoded');
+    await api.setDebugHiddenHeaders(['auth']);
     for (const [, options] of fetcher.mock.calls)
       expect(options).toMatchObject({
         credentials: 'same-origin',
@@ -387,6 +452,14 @@ describe('debug admin transport', () => {
     expect(fetcher.mock.calls[6]).toEqual([
       '/_proxy/api/debug/captures/a%2Fb%20%3F%23',
       expect.objectContaining({ method: 'GET', headers: { Accept: 'application/json' } }),
+    ]);
+    expect(fetcher.mock.calls[8]).toEqual([
+      '/_proxy/api/debug',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({ 'X-CSRF-Token': 'session' }),
+        body: '{"hidden_headers":["auth"]}',
+      }),
     ]);
     expect(fetcher.mock.calls[7][0]).toBe(
       '/_proxy/api/debug/captures/capture/websocket-client.frames?offset=71321&limit=32768&view=decoded',

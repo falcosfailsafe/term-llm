@@ -363,7 +363,7 @@ func (s *serveServer) delegatedCost(ctx context.Context, parentID string) sessio
 	}
 	var total sessionDelegatedCost
 	for _, child := range children {
-		cost, partial := aggregateCost(child.Model, webSessionMetrics{
+		cost, partial := aggregateCost(child.Model, core.Usage{
 			InputTokens: child.InputTokens, OutputTokens: child.OutputTokens,
 			CachedInputTokens: child.CachedInputTokens, CacheWriteTokens: child.CacheWriteTokens,
 		})

@@ -482,8 +482,8 @@ func (l *Logger) LogEvent(event Event) {
 				"cache_write_tokens":  event.Use.CacheWriteTokens,
 
 				// Derived context numbers used to reason about the status-line meter.
-				"request_context_tokens": event.Use.InputTokens + event.Use.CachedInputTokens + event.Use.CacheWriteTokens,
-				"next_context_baseline":  event.Use.InputTokens + event.Use.CachedInputTokens + event.Use.CacheWriteTokens + event.Use.OutputTokens,
+				"request_context_tokens": event.Use.ContextBaseline() - event.Use.OutputTokens,
+				"next_context_baseline":  event.Use.ContextBaseline(),
 			}
 		}
 	case EventDone:

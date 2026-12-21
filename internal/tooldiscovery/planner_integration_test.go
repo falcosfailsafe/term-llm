@@ -974,6 +974,15 @@ func TestDiscoveryFinalTurnCutoff(t *testing.T) {
 			if got := hasTool(requests[0].Tools, ToolSearchName); got != tt.wantSearch {
 				t.Fatalf("tool_search visible = %v, want %v; tools=%v", got, tt.wantSearch, toolNames(requests[0].Tools))
 			}
+			// The hint must not change the system prompt.
+			for _, message := range requests[0].Messages {
+				if message.Role == core.RoleSystem {
+					t.Fatalf("system message added: %q", core.MessageText(message))
+				}
+			}
+			if got := messagesContain(requests[0].Messages, "discovery closes"); got != (tt.maxTurns == 3) {
+				t.Fatalf("closing hint present = %v at %d turns", got, tt.maxTurns)
+			}
 		})
 	}
 }

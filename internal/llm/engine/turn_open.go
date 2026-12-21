@@ -101,7 +101,7 @@ func (e *Engine) openProviderTurnStream(ctx context.Context, req *core.Request, 
 	}
 	// Prepare the final turn (follow-up turns were prepared before the planner).
 	if attempt == maxTurns-1 && attempt > 0 {
-		req.Messages = append(req.Messages, core.SystemText(stopSearchToolHint))
+		req.Messages = append(req.Messages, core.DeveloperText(stopSearchToolHint))
 		if req.LastTurnToolChoice != nil {
 			req.ToolChoice = *req.LastTurnToolChoice
 		}
@@ -117,6 +117,7 @@ func (e *Engine) openProviderTurnStream(ctx context.Context, req *core.Request, 
 
 	e.applyPendingServiceTier(req)
 	providerReq := e.prepareRunProviderRequest(ctx, *req, compaction.recall, compaction.softActive)
+	providerReq.ProviderConversation.CanCondense = compaction.canCondense()
 
 	// Log per-turn request state
 	// For attempt 0: captures state after applyExternalSearch modifications

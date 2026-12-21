@@ -633,10 +633,10 @@ func TestUpdate_AttemptDiscardKeepsCommittedToolUsage(t *testing.T) {
 	m.stats = ui.NewSessionStats()
 
 	_, _ = m.Update(streamEventMsg{event: ui.TextEvent("before tool")})
-	_, _ = m.Update(streamEventMsg{event: ui.UsageEvent(10, 5, 0, 0)})
+	_, _ = m.Update(streamEventMsg{event: ui.UsageEvent(core.Usage{InputTokens: 10, OutputTokens: 5, CachedInputTokens: 0, CacheWriteTokens: 0})})
 	_, _ = m.Update(streamEventMsg{event: ui.ToolStartEvent("call-1", "read_file", "(a.go)", nil)})
 	_, _ = m.Update(streamEventMsg{event: ui.ToolEndEvent("call-1", "read_file", "(a.go)", true)})
-	_, _ = m.Update(streamEventMsg{event: ui.UsageEvent(3, 4, 0, 0)})
+	_, _ = m.Update(streamEventMsg{event: ui.UsageEvent(core.Usage{InputTokens: 3, OutputTokens: 4, CachedInputTokens: 0, CacheWriteTokens: 0})})
 	_, _ = m.Update(streamEventMsg{event: ui.AttemptDiscardEvent()})
 
 	if m.stats.InputTokens != 10 || m.stats.OutputTokens != 5 || m.stats.LLMCallCount != 1 {
@@ -1735,7 +1735,7 @@ func TestUpdate_StreamEventUsage_CacheOnlyUpdatesStats(t *testing.T) {
 	m := newTestChatModel(false)
 	m.stats = ui.NewSessionStats()
 
-	_, _ = m.Update(streamEventMsg{event: ui.UsageEvent(0, 0, 1234, 0)})
+	_, _ = m.Update(streamEventMsg{event: ui.UsageEvent(core.Usage{InputTokens: 0, OutputTokens: 0, CachedInputTokens: 1234, CacheWriteTokens: 0})})
 	if got := m.stats.CachedInputTokens; got != 1234 {
 		t.Fatalf("expected cached input tokens to update from cache-only usage event, got %d", got)
 	}
@@ -1747,7 +1747,7 @@ func TestUpdateAllZeroStreamUsageConsumesPendingTimingWithoutCall(t *testing.T) 
 	m.stats.RequestStart()
 	m.stats.ObserveOutput()
 
-	_, _ = m.Update(streamEventMsg{event: ui.UsageEvent(0, 0, 0, 0)})
+	_, _ = m.Update(streamEventMsg{event: ui.UsageEvent(core.Usage{InputTokens: 0, OutputTokens: 0, CachedInputTokens: 0, CacheWriteTokens: 0})})
 	if m.stats.LLMCallCount != 0 {
 		t.Fatalf("all-zero usage incremented call count: %+v", m.stats)
 	}

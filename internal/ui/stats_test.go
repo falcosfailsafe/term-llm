@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/term-llm/term-llm/internal/llm/core"
 )
 
 func TestSessionStatsSeedTotals(t *testing.T) {
@@ -298,7 +300,7 @@ func TestRenderBalancedStatsWithTimingCostAndCacheWrite(t *testing.T) {
 	stats.StartTime = base
 	stats.requestStartAt(base)
 	stats.outputAt(base.Add(800 * time.Millisecond))
-	stats.addUsageAt(24_000, 1_200, 18_000, 2_000, base.Add(1300*time.Millisecond), true)
+	stats.addUsageAt(core.Usage{InputTokens: 24_000, OutputTokens: 1_200, CachedInputTokens: 18_000, CacheWriteTokens: 2_000}, base.Add(1300*time.Millisecond), true)
 	stats.ToolCallCount = 3
 	stats.LLMCallCount = 4
 	stats.SetEstimatedCost(0.084)
@@ -336,11 +338,11 @@ func TestGenerationRateUsesOnlyObservedCompletedCalls(t *testing.T) {
 	// A tool-only generation reports output usage but has no observed generation
 	// activity, so it must not inflate throughput.
 	stats.requestStartAt(base)
-	stats.addUsageAt(10, 900, 0, 0, base.Add(time.Second), true)
+	stats.addUsageAt(core.Usage{InputTokens: 10, OutputTokens: 900, CachedInputTokens: 0, CacheWriteTokens: 0}, base.Add(time.Second), true)
 
 	stats.requestStartAt(base.Add(2 * time.Second))
 	stats.outputAt(base.Add(3 * time.Second))
-	stats.addUsageAt(10, 100, 0, 0, base.Add(5*time.Second), true)
+	stats.addUsageAt(core.Usage{InputTokens: 10, OutputTokens: 100, CachedInputTokens: 0, CacheWriteTokens: 0}, base.Add(5*time.Second), true)
 
 	out := stats.Render()
 	if !strings.Contains(out, "50 tok/s") {
@@ -366,10 +368,10 @@ func TestDiscardRestoresPerformanceFromRetainedCalls(t *testing.T) {
 	base := time.Now().Add(-10 * time.Second)
 	stats.requestStartAt(base)
 	stats.outputAt(base.Add(time.Second))
-	stats.addUsageAt(10, 100, 0, 0, base.Add(3*time.Second), true) // 50 tok/s
+	stats.addUsageAt(core.Usage{InputTokens: 10, OutputTokens: 100, CachedInputTokens: 0, CacheWriteTokens: 0}, base.Add(3*time.Second), true) // 50 tok/s
 	stats.requestStartAt(base.Add(4 * time.Second))
 	stats.outputAt(base.Add(8 * time.Second))
-	stats.addUsageAt(10, 1000, 0, 0, base.Add(9*time.Second), true)
+	stats.addUsageAt(core.Usage{InputTokens: 10, OutputTokens: 1000, CachedInputTokens: 0, CacheWriteTokens: 0}, base.Add(9*time.Second), true)
 	stats.DiscardUsage(10, 1000, 0, 0, 1)
 
 	out := stats.Render()
@@ -381,7 +383,7 @@ func TestDiscardRestoresPerformanceFromRetainedCalls(t *testing.T) {
 func TestDiscardKeepsInterleavedCompactionCall(t *testing.T) {
 	stats := NewSessionStats()
 	stats.AddUsage(10, 2, 0, 0)
-	stats.AddCompactionUsageForModel("compact-model", 20, 3, 0, 0)
+	stats.AddCompactionUsageForModel("compact-model", core.Usage{InputTokens: 20, OutputTokens: 3, CachedInputTokens: 0, CacheWriteTokens: 0})
 
 	stats.DiscardUsage(10, 2, 0, 0, 1)
 
@@ -402,13 +404,13 @@ func TestAddCompactionUsagePreservesPendingMainCallTimingAndModel(t *testing.T) 
 	stats.outputAt(base.Add(time.Second))
 	stats.stopActivityAt(base.Add(2 * time.Second))
 
-	stats.AddCompactionUsageForModel("  compact-model  ", 20, 5, 3, 2)
+	stats.AddCompactionUsageForModel("  compact-model  ", core.Usage{InputTokens: 20, OutputTokens: 5, CachedInputTokens: 3, CacheWriteTokens: 2})
 	if stats.requestStartTime != base || stats.firstActivityTime != base.Add(time.Second) || stats.activityDuration != time.Second {
 		t.Fatalf("compaction disturbed pending timing: %+v", stats)
 	}
 
 	stats.outputAt(base.Add(3 * time.Second))
-	stats.addUsageAt(10, 4, 0, 0, base.Add(4*time.Second), true)
+	stats.addUsageAt(core.Usage{InputTokens: 10, OutputTokens: 4, CachedInputTokens: 0, CacheWriteTokens: 0}, base.Add(4*time.Second), true)
 	calls, _ := stats.UsageCalls()
 	if len(calls) != 2 {
 		t.Fatalf("usage calls = %d, want 2", len(calls))
@@ -466,7 +468,7 @@ func TestSessionStatsActiveTimesExcludeIdleAndRetryWait(t *testing.T) {
 	if s.LLMTime != 0 {
 		t.Fatal("snapshot mutated accumulator")
 	}
-	s.addUsageAt(10, 1, 0, 0, base.Add(3*time.Second), true)
+	s.addUsageAt(core.Usage{InputTokens: 10, OutputTokens: 1, CachedInputTokens: 0, CacheWriteTokens: 0}, base.Add(3*time.Second), true)
 	idle := s.SnapshotAt(base.Add(30 * time.Second))
 	if idle.LLMTime != 3*time.Second {
 		t.Fatalf("idle charged as model time: %v", idle.LLMTime)
@@ -497,7 +499,7 @@ func TestSessionStatsActiveTimesSeparateTools(t *testing.T) {
 	s.lastEventTime = base.Add(4 * time.Second)
 	s.inTool = false
 	s.requestStartTime = base.Add(4 * time.Second)
-	s.addUsageAt(10, 1, 0, 0, base.Add(6*time.Second), true)
+	s.addUsageAt(core.Usage{InputTokens: 10, OutputTokens: 1, CachedInputTokens: 0, CacheWriteTokens: 0}, base.Add(6*time.Second), true)
 	if s.LLMTime != 3*time.Second || s.ToolTime != 3*time.Second {
 		t.Fatalf("completed timing = %+v", s)
 	}

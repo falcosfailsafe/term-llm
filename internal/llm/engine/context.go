@@ -159,7 +159,7 @@ func (e *Engine) recordUsageBaseline(inputLimit int, use *core.Usage, messageCou
 		messageCount++
 	}
 	e.callbackMu.Lock()
-	e.lastTotalTokens = use.InputTokens + use.CachedInputTokens + use.CacheWriteTokens + use.OutputTokens
+	e.lastTotalTokens = use.ContextBaseline()
 	e.lastMessageCount = messageCount
 	e.callbackMu.Unlock()
 }

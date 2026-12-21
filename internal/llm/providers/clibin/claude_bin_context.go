@@ -8,8 +8,8 @@ import (
 )
 
 // claudeContextReport tracks the context occupancy Claude Code reports while
-// it runs its own tool loop. It is display-only: Claude Code owns compaction
-// and term-llm never acts on these numbers.
+// it runs its own tool loop. Claude Code owns compaction; term-llm only displays
+// these numbers and uses the window to limit full replays (claude_bin_replay.go).
 //
 // Each top-level `assistant` stream event carries the usage of the API call
 // that produced it, so its prompt size (input + cache read + cache write) is

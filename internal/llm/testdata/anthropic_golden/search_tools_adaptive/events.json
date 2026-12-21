@@ -36,6 +36,11 @@
       }
     },
     {
+      "type": "reasoning_delta",
+      "reasoning_kind": "encrypted",
+      "encrypted": "term-llm.anthropic.blocks.v1:{\"blocks\":[{\"type\":\"thinking\",\"thinking\":\"The user wants me to read notes.txt using the read_file tool.\",\"signature\":\"EskCCqgBCBIYAipAn/s+VxQapy9a0eOqJrZkegrcPyIOUYHjrLwSueaUWsZO8Iw4MN8hMdK2J/R//BhZcgrmzIcygyZk7uMzyzwxXzIRY2xhdWRlLXNvbm5ldC00LTY4AEIIdGhpbmtpbmdaJDFmNWY0NjRjLWIxZmItNDM5Mi04M2Q0LWIyOGYzMTFiMmZiNZoBEwoRY2xhdWRlLXNvbm5ldC00LTaoAe2ysNYGEgzHNVdRu1pgoJO+VtEaDGxb9wL5YSqyWOnJ6yIw77+ZsiZ6rsX4331NJSxPkQLv72QNRwMVc4boCN+h5yG8vetdP9Dn3mSvuz/T0umqKk6DjehC33qJ6dXdzDvC8jmnZczI4AHbFjFHN0wIcbTvOPpw8K3rZfB2xlSVT+VT9BR5sMaVfRPOheJpf+3BkfbR4abUTEiFm2TsX2Ox/c0YAQ==\"},{\"type\":\"tool_use\",\"id\":\"toolu_01KjWwJcG6Vd7SxGb5fC63Vw\"}]}"
+    },
+    {
       "type": "usage",
       "usage": {
         "InputTokens": 3,

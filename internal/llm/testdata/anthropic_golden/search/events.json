@@ -48,10 +48,11 @@
     {
       "type": "usage",
       "usage": {
-        "InputTokens": 2756,
+        "InputTokens": 2763,
         "OutputTokens": 78,
         "CachedInputTokens": 0,
         "CacheWriteTokens": 8335,
+        "ContextTokens": 2834,
         "ProviderRawInputTokens": 0,
         "ProviderTotalTokens": 0,
         "ReasoningTokens": 0

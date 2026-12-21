@@ -89,10 +89,7 @@ func newAskTurnCompletedCallback(persistence *AssistantPersistence, store sessio
 			_ = store.AddMessage(ctx, current.ID, stored)
 		}
 		persistence.reset()
-		runtime.RecordStoreTurnUsage(ctx, store, current.ID, current.Model, session.ModelUsageMain, core.Usage{
-			InputTokens: metrics.InputTokens, OutputTokens: metrics.OutputTokens,
-			CachedInputTokens: metrics.CachedInputTokens, CacheWriteTokens: metrics.CacheWriteTokens,
-		}, metrics.ToolCalls)
+		runtime.RecordStoreTurnUsage(ctx, store, current.ID, current.Model, session.ModelUsageMain, metrics.Usage(), metrics.ToolCalls)
 		if total, count, window := engine.ContextEstimateSnapshot(); total > 0 {
 			if !keepReportedWindow {
 				window = 0

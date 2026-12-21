@@ -161,7 +161,7 @@ func buildResponsesContinuationInput(messages []Message, options responsesInputO
 	sawToolResult := false
 	for start > 0 {
 		msg := messages[start-1]
-		if msg.Role == RoleUser && !sawToolResult {
+		if (msg.Role == RoleUser || msg.Role == RoleDeveloper) && !sawToolResult {
 			start--
 			continue
 		}

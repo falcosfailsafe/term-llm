@@ -300,7 +300,7 @@ func InputLimitForModel(model string) int {
 		return v
 	}
 	// 2. Prefix-matched tables
-	if result := lookupPrefix(model, inputLimitTable); result > 0 {
+	if result := lookupModelLimit(model, inputLimitTable); result > 0 {
 		return result
 	}
 	// 3. Config fallback
@@ -433,7 +433,7 @@ func InputLimitForProviderModel(providerName, model string) int {
 	}
 
 	// 4. Prefix-matched canonical tables
-	if result := lookupPrefix(model, inputLimitTable); result > 0 {
+	if result := lookupModelLimit(model, inputLimitTable); result > 0 {
 		return result
 	}
 
@@ -441,17 +441,10 @@ func InputLimitForProviderModel(providerName, model string) int {
 	return configInputLimitForProvider(providerName, model)
 }
 
-// anthropicInputLimit prefers the live catalog. -1m selects the 1M-context
-// beta, so its budget comes from the -1m prefix rows (keyed by the undated
-// alias) rather than the aliased 200K snapshot in the catalog.
+// anthropicInputLimit returns the live catalog's limit. The curated tables apply
+// when the model isn't cached.
 func anthropicInputLimit(model string) int {
-	if base, ok := trimKnownEffortSuffix(model); ok && strings.HasSuffix(base, "-1m") {
-		model = base // claude-sonnet-4-5-1m-high keeps the 1M budget
-	}
-	if strings.HasSuffix(model, "-1m") {
-		return lookupPrefix(anthropic.ModelAlias(model)+"-1m", inputLimitTable)
-	}
-	if info, ok := anthropic.CachedModelInfoForRequest(model); ok {
+	if info, ok := anthropic.CachedModelInfoForRequest(trimClaudeSuffixes(model)); ok {
 		return info.InputLimit
 	}
 	return 0
@@ -559,6 +552,40 @@ func lookupPrefix(model string, table []limitEntry) int {
 	return best
 }
 
+// lookupModelLimit finds model in table. Claude models are looked up by their
+// plain name, so -1m, -thinking and effort suffixes, snapshot dates and Bedrock
+// IDs (us.anthropic.claude-opus-5-5) all share one row. A row with a bare
+// "anthropic." prefix overrides it for Bedrock IDs whose limit differs.
+func lookupModelLimit(model string, table []limitEntry) int {
+	name := anthropic.ModelAlias(trimClaudeSuffixes(model))
+	if !strings.HasPrefix(name, "claude-") {
+		return lookupPrefix(model, table)
+	}
+	if strings.Contains(model, "anthropic.claude-") {
+		if limit := lookupPrefix("anthropic."+name, table); limit > 0 {
+			return limit
+		}
+	}
+	return lookupPrefix(name, table)
+}
+
+// trimClaudeSuffixes removes the term-llm request suffixes from a Claude model
+// name: effort, -thinking and -1m. -1m is only an alias; it never changes the
+// model's context window.
+func trimClaudeSuffixes(model string) string {
+	if !strings.Contains(model, "claude-") {
+		return model
+	}
+	for {
+		trimmed, _ := trimKnownEffortSuffix(model)
+		trimmed = strings.TrimSuffix(strings.TrimSuffix(trimmed, "-thinking"), "-1m")
+		if trimmed == model {
+			return model
+		}
+		model = trimmed
+	}
+}
+
 // inputLimitTable contains effective input token limits.
 // These represent the practical INPUT token budget for compaction purposes.
 //
@@ -575,9 +602,6 @@ var inputLimitTable = []limitEntry{
 	// Anthropic Claude 1M context: 1M ctx - 20K practical output reserve = 980K
 	// Claude 5.x, Fable 5, Opus 4.8, Opus 4.7, Opus 4.6, and Sonnet 4.6 have 1M
 	// context (GET /v1/models max_input_tokens); the live catalog wins when cached.
-	// The -1m aliases remain for backwards compatibility with existing configs.
-	// Older 1M beta-only entries are enabled via -1m suffix (sends context-1m-2025-08-07 beta header).
-	// Requires Anthropic usage tier 4 or custom rate limits.
 	{"claude-haiku-5", 980_000},
 	{"claude-sonnet-5", 980_000},
 	{"claude-opus-5", 980_000},
@@ -586,11 +610,6 @@ var inputLimitTable = []limitEntry{
 	{"claude-opus-4-7", 980_000},
 	{"claude-opus-4-6", 980_000},
 	{"claude-sonnet-4-6", 980_000},
-	{"claude-sonnet-4-6-1m", 980_000},
-	{"claude-sonnet-4-5-1m", 980_000},
-	{"claude-sonnet-4-1m", 980_000},
-	{"claude-opus-4-7-1m", 980_000},
-	{"claude-opus-4-6-1m", 980_000},
 
 	// Anthropic Claude 4.x: 200K ctx - 20K practical output reserve = 180K
 	{"claude-sonnet-4-5", 180_000},
@@ -605,47 +624,6 @@ var inputLimitTable = []limitEntry{
 	{"claude-3-opus", 196_000},     // 200K - 4K
 	{"claude-3-sonnet", 196_000},   // 200K - 4K
 	{"claude-3-haiku", 196_000},    // 200K - 4K
-
-	// AWS Bedrock: same limits as direct Anthropic. Bedrock model IDs use
-	// geographic prefixes (us./eu./ap.) followed by anthropic.<model>.
-	// Prefix matching covers all regions and ARN passthrough users can
-	// set context_window in config.
-	{"us.anthropic.claude-fable-5", 980_000},
-	{"us.anthropic.claude-opus-4-8", 980_000},
-	{"us.anthropic.claude-opus-4-7", 980_000},
-	{"us.anthropic.claude-sonnet-4-6", 980_000},
-	{"us.anthropic.claude-opus-4-6", 980_000},
-	{"us.anthropic.claude-haiku-4-5", 180_000},
-	{"us.anthropic.claude-sonnet-4-5", 180_000},
-	{"us.anthropic.claude-opus-4-5", 180_000},
-	{"us.anthropic.claude-sonnet-4", 180_000},
-	{"eu.anthropic.claude-fable-5", 980_000},
-	{"eu.anthropic.claude-opus-4-8", 980_000},
-	{"eu.anthropic.claude-opus-4-7", 980_000},
-	{"eu.anthropic.claude-sonnet-4-6", 980_000},
-	{"eu.anthropic.claude-opus-4-6", 980_000},
-	{"eu.anthropic.claude-haiku-4-5", 180_000},
-	{"eu.anthropic.claude-sonnet-4-5", 180_000},
-	{"eu.anthropic.claude-opus-4-5", 180_000},
-	{"eu.anthropic.claude-sonnet-4", 180_000},
-	{"ap.anthropic.claude-fable-5", 980_000},
-	{"ap.anthropic.claude-opus-4-8", 980_000},
-	{"ap.anthropic.claude-opus-4-7", 980_000},
-	{"ap.anthropic.claude-sonnet-4-6", 980_000},
-	{"ap.anthropic.claude-opus-4-6", 980_000},
-	{"ap.anthropic.claude-haiku-4-5", 180_000},
-	{"ap.anthropic.claude-sonnet-4-5", 180_000},
-	{"ap.anthropic.claude-opus-4-5", 180_000},
-	{"ap.anthropic.claude-sonnet-4", 180_000},
-	{"anthropic.claude-fable-5", 980_000},
-	{"anthropic.claude-opus-4-8", 980_000},
-	{"anthropic.claude-opus-4-7", 980_000},
-	{"anthropic.claude-sonnet-4-6", 980_000},
-	{"anthropic.claude-opus-4-6", 980_000},
-	{"anthropic.claude-haiku-4-5", 180_000},
-	{"anthropic.claude-sonnet-4-5", 180_000},
-	{"anthropic.claude-opus-4-5", 180_000},
-	{"anthropic.claude-sonnet-4", 180_000},
 
 	// Current OpenAI API defaults; ChatGPT uses separate provider-scoped limits.
 	{"gpt-6.1-sol", 922_000},
@@ -728,7 +706,7 @@ func OutputLimitForModel(model string) int {
 		return v
 	}
 	// 2. Prefix-matched tables
-	if result := lookupPrefix(model, outputLimitTable); result > 0 {
+	if result := lookupModelLimit(model, outputLimitTable); result > 0 {
 		return result
 	}
 	// 3. Config fallback
@@ -761,12 +739,7 @@ var outputLimitTable = []limitEntry{
 	{"claude-opus-5", 128_000},
 	{"claude-fable-5", 128_000},
 	{"claude-opus-4-8", 128_000},
-	{"claude-sonnet-4-6-1m", 128_000},
-	{"claude-sonnet-4-5-1m", 64_000},
-	{"claude-sonnet-4-1m", 64_000},
 	{"claude-opus-4-7", 128_000},
-	{"claude-opus-4-7-1m", 128_000},
-	{"claude-opus-4-6-1m", 128_000},
 	{"claude-sonnet-4-6", 128_000},
 	{"claude-opus-4-6", 128_000},
 	{"claude-sonnet-4-5", 64_000},
@@ -775,50 +748,14 @@ var outputLimitTable = []limitEntry{
 	{"claude-sonnet-4", 64_000},
 	{"claude-opus-4", 64_000},
 	{"claude-haiku-4", 64_000},
+	// Bedrock caps Sonnet 4.6 below the direct API.
+	{"anthropic.claude-sonnet-4-6", 64_000},
 	// Claude 3.x: smaller max outputs
 	{"claude-3.5-sonnet", 8_192},
 	{"claude-3.5-haiku", 8_192},
 	{"claude-3-opus", 4_096},
 	{"claude-3-sonnet", 4_096},
 	{"claude-3-haiku", 4_096},
-
-	// AWS Bedrock (same as direct Anthropic, all geo prefixes)
-	{"us.anthropic.claude-fable-5", 128_000},
-	{"us.anthropic.claude-opus-4-8", 128_000},
-	{"us.anthropic.claude-opus-4-7", 64_000},
-	{"us.anthropic.claude-sonnet-4-6", 64_000},
-	{"us.anthropic.claude-opus-4-6", 64_000},
-	{"us.anthropic.claude-haiku-4-5", 64_000},
-	{"us.anthropic.claude-sonnet-4-5", 64_000},
-	{"us.anthropic.claude-opus-4-5", 64_000},
-	{"us.anthropic.claude-sonnet-4", 64_000},
-	{"eu.anthropic.claude-fable-5", 128_000},
-	{"eu.anthropic.claude-opus-4-8", 128_000},
-	{"eu.anthropic.claude-opus-4-7", 64_000},
-	{"eu.anthropic.claude-sonnet-4-6", 64_000},
-	{"eu.anthropic.claude-opus-4-6", 64_000},
-	{"eu.anthropic.claude-haiku-4-5", 64_000},
-	{"eu.anthropic.claude-sonnet-4-5", 64_000},
-	{"eu.anthropic.claude-opus-4-5", 64_000},
-	{"eu.anthropic.claude-sonnet-4", 64_000},
-	{"ap.anthropic.claude-fable-5", 128_000},
-	{"ap.anthropic.claude-opus-4-8", 128_000},
-	{"ap.anthropic.claude-opus-4-7", 64_000},
-	{"ap.anthropic.claude-sonnet-4-6", 64_000},
-	{"ap.anthropic.claude-opus-4-6", 64_000},
-	{"ap.anthropic.claude-haiku-4-5", 64_000},
-	{"ap.anthropic.claude-sonnet-4-5", 64_000},
-	{"ap.anthropic.claude-opus-4-5", 64_000},
-	{"ap.anthropic.claude-sonnet-4", 64_000},
-	{"anthropic.claude-fable-5", 128_000},
-	{"anthropic.claude-opus-4-8", 128_000},
-	{"anthropic.claude-opus-4-7", 64_000},
-	{"anthropic.claude-sonnet-4-6", 64_000},
-	{"anthropic.claude-opus-4-6", 64_000},
-	{"anthropic.claude-haiku-4-5", 64_000},
-	{"anthropic.claude-sonnet-4-5", 64_000},
-	{"anthropic.claude-opus-4-5", 64_000},
-	{"anthropic.claude-sonnet-4", 64_000},
 
 	// Current OpenAI API defaults
 	{"gpt-6.1-sol", 128_000},

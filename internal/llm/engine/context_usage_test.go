@@ -115,6 +115,11 @@ func TestTrackedContextWindowRestoresAsDisplayFallback(t *testing.T) {
 	if total, count, window := e.ContextEstimateSnapshotFor(providerName, modelName); total != 8_100 || count != 6 || window != 200_000 {
 		t.Fatalf("live snapshot = %d/%d (%d messages)", total, window, count)
 	}
+	// Totals summed over a provider's own model calls don't inflate the context.
+	e.recordUsageBaseline(e.InputLimit(), &core.Usage{InputTokens: 6, CachedInputTokens: 150_000, CacheWriteTokens: 90_000, OutputTokens: 700, ContextTokens: 9_000}, 5, true)
+	if got := e.LastTotalTokens(); got != 9_000 {
+		t.Fatalf("context after a native search = %d", got)
+	}
 	if _, _, window := e.ContextEstimateSnapshotFor(providerName, "other-model"); window != 0 {
 		t.Fatalf("saved a window for a different model: %d", window)
 	}

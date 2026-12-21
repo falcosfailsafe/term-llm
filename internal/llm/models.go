@@ -54,8 +54,12 @@ var ProviderModels = map[string][]ModelEntry{
 	},
 	"anthropic": {
 		// Curated fallback mirroring GET /v1/models; the live catalog (cached by
-		// `term-llm models -p anthropic` and completion) takes precedence.
+		// `term-llm models -p anthropic`, completion and the /model picker) takes
+		// precedence.
 		// Inputs are context minus a 20K output reserve.
+		{ID: "claude-opus-5-6", InputLimit: 980_000, OutputLimit: 128_000, ReasoningEfforts: anthropicFullEffortVariants},
+		{ID: "claude-sonnet-5-6", InputLimit: 980_000, OutputLimit: 128_000, ReasoningEfforts: anthropicFullEffortVariants},
+		{ID: "claude-fable-5-2", InputLimit: 980_000, OutputLimit: 128_000, ReasoningEfforts: anthropicFullEffortVariants},
 		{ID: "claude-haiku-5-5", InputLimit: 980_000, OutputLimit: 128_000, ReasoningEfforts: anthropicFullEffortVariants},
 		{ID: "claude-sonnet-5-5", InputLimit: 980_000, OutputLimit: 128_000, ReasoningEfforts: anthropicFullEffortVariants},
 		{ID: "claude-opus-5-5", InputLimit: 980_000, OutputLimit: 128_000, ReasoningEfforts: anthropicFullEffortVariants},
@@ -69,7 +73,6 @@ var ProviderModels = map[string][]ModelEntry{
 		{ID: "claude-opus-4-6", InputLimit: 980_000, OutputLimit: 128_000, ReasoningEfforts: anthropicNoXHighEffortVariants},
 		{ID: "claude-opus-4-5-20251101", InputLimit: 180_000, OutputLimit: 64_000, ReasoningEfforts: anthropicLowHighEffortVariants},
 		{ID: "claude-haiku-4-5-20251001", InputLimit: 180_000, OutputLimit: 64_000},
-		{ID: "claude-sonnet-4-5-20250929", InputLimit: 180_000, OutputLimit: 64_000},
 	},
 	"openai": concatModelEntries(currentOpenAIModelEntries(), []ModelEntry{
 		{ID: "gpt-5.6-sol", InputLimit: 922_000, OutputLimit: 128_000, ReasoningEfforts: gpt56OpenAIEffortVariants},
@@ -223,18 +226,13 @@ var ProviderModels = map[string][]ModelEntry{
 		// AWS Bedrock: same friendly names as anthropic (translated to Bedrock IDs internally)
 		// and the same reasoning-effort defaults as anthropic/claude-bin.
 		{ID: "claude-opus-4-8", InputLimit: 980_000, OutputLimit: 128_000},
-		{ID: "claude-opus-4-7", InputLimit: 980_000, OutputLimit: 64_000},
-		{ID: "claude-opus-4-7-1m", InputLimit: 980_000, OutputLimit: 64_000},
+		{ID: "claude-opus-4-7", InputLimit: 980_000, OutputLimit: 128_000},
 		{ID: "claude-sonnet-4-6", InputLimit: 980_000, OutputLimit: 64_000},
-		{ID: "claude-sonnet-4-6-1m", InputLimit: 980_000, OutputLimit: 64_000},
-		{ID: "claude-opus-4-6", InputLimit: 980_000, OutputLimit: 64_000},
-		{ID: "claude-opus-4-6-1m", InputLimit: 980_000, OutputLimit: 64_000},
+		{ID: "claude-opus-4-6", InputLimit: 980_000, OutputLimit: 128_000},
 		{ID: "claude-sonnet-4-5", InputLimit: 180_000, OutputLimit: 64_000},
-		{ID: "claude-sonnet-4-5-1m", InputLimit: 980_000, OutputLimit: 64_000},
 		{ID: "claude-opus-4-5", InputLimit: 180_000, OutputLimit: 64_000},
 		{ID: "claude-haiku-4-5", InputLimit: 180_000, OutputLimit: 64_000},
 		{ID: "claude-sonnet-4", InputLimit: 180_000, OutputLimit: 64_000},
-		{ID: "claude-sonnet-4-1m", InputLimit: 980_000, OutputLimit: 64_000},
 		{ID: "claude-opus-4", InputLimit: 180_000, OutputLimit: 64_000},
 		{ID: "claude-haiku-4", InputLimit: 180_000, OutputLimit: 64_000},
 	},

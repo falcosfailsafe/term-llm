@@ -23,10 +23,6 @@
     ]
   },
   "body": {
-    "anthropic_beta": [
-      "web-search-2025-03-05",
-      "web-fetch-2025-09-10"
-    ],
     "anthropic_version": "bedrock-2023-05-31",
     "max_tokens": 4096,
     "messages": [

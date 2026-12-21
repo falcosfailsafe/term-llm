@@ -44,11 +44,16 @@
       }
     },
     {
+      "type": "reasoning_delta",
+      "reasoning_kind": "encrypted",
+      "encrypted": "term-llm.anthropic.blocks.v1:{\"blocks\":[{\"type\":\"thinking\",\"thinking\":\"start-thought more\",\"signature\":\"c2lnbmF0dXJl\"},{\"type\":\"text\",\"text_bytes\":14},{\"type\":\"tool_use\",\"id\":\"toolu_a\"},{\"type\":\"tool_use\",\"id\":\"toolu_b\"}]}"
+    },
+    {
       "type": "usage",
       "usage": {
-        "InputTokens": 10,
+        "InputTokens": 12,
         "OutputTokens": 7,
-        "CachedInputTokens": 3,
+        "CachedInputTokens": 4,
         "CacheWriteTokens": 2,
         "ProviderRawInputTokens": 0,
         "ProviderTotalTokens": 0,

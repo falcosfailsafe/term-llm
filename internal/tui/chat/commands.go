@@ -236,6 +236,16 @@ func AllCommands() []Command {
 			Usage:       "/thinking [off|status|collapsed|expanded|raw]",
 		},
 		{
+			Name:        "cache",
+			Description: "Show or set how long Claude's prompt cache lasts in this chat",
+			Usage:       "/cache [auto|5m|1h]",
+			Subcommands: []Subcommand{
+				{Name: "auto", Description: "5 minutes, then 1 hour after the first longer pause"},
+				{Name: "5m", Description: "Always 5 minutes"},
+				{Name: "1h", Description: "Always 1 hour; cache writes cost more"},
+			},
+		},
+		{
 			Name:        "system",
 			Description: "Set custom system prompt",
 			Usage:       "/system <prompt>",
@@ -485,6 +495,7 @@ func isStreamingLocalSlashCommand(input string) bool {
 		"copy":      true,
 		"side":      true,
 		"thinking":  true,
+		"cache":     true,
 		"reasoning": true,
 		"help":      true,
 		"h":         true,
@@ -651,6 +662,8 @@ func (m *Model) ExecuteCommand(input string) (tea.Model, tea.Cmd) {
 		return m.cmdShare(args)
 	case "thinking":
 		return m.cmdThinking(args)
+	case "cache":
+		return m.cmdCache(rawArgs)
 	case "system":
 		return m.cmdSystem(args)
 	case "file":

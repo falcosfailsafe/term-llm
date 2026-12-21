@@ -6,6 +6,7 @@ import (
 
 	"github.com/term-llm/term-llm/internal/session/activetimedb"
 	"github.com/term-llm/term-llm/internal/session/branchtree"
+	"github.com/term-llm/term-llm/internal/session/modelusagedb"
 	"github.com/term-llm/term-llm/internal/session/notificationdb"
 	_ "github.com/term-llm/term-llm/internal/sqlitedriver"
 )
@@ -441,7 +442,7 @@ CREATE INDEX IF NOT EXISTS session_attention_unseen
     WHERE latest_attention_seq > seen_through_seq;
 `
 
-const canonicalSessionSchema = schema + projectsSchemaV47 + changeLogSchemaV52 + notificationdb.AttentionSchema + activetimedb.RunningTimedIndex + rushSchemaV57 + modelUsageSchemaV58 + agentRunSchemaV63 + agentWatchSchemaV80 + agentHandleSchemaV81
+const canonicalSessionSchema = schema + projectsSchemaV47 + changeLogSchemaV52 + notificationdb.AttentionSchema + activetimedb.RunningTimedIndex + rushSchemaV57 + modelusagedb.SchemaV58 + agentRunSchemaV63 + agentWatchSchemaV80 + agentHandleSchemaV81
 
 // unrankedPinKeySQL orders a pinned row that somehow lacks a persisted rank
 // after every ranked pin rather than first. It must stay textually identical in

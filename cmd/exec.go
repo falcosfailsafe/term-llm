@@ -475,7 +475,7 @@ func (s *execRunSink) Event(event core.Event) {
 	if event.Type == core.EventUsage && event.Use != nil {
 		if s.stats != nil {
 			s.stats.GenerationEnd()
-			s.stats.AddUsage(event.Use.InputTokens, event.Use.OutputTokens, event.Use.CachedInputTokens, event.Use.CacheWriteTokens)
+			s.stats.AddRequestUsage(*event.Use)
 		}
 		if !event.Use.BillableCountersZero() {
 			s.attemptInput += event.Use.InputTokens

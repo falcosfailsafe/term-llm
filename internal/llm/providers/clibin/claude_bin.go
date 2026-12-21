@@ -86,8 +86,10 @@ type ClaudeBinProvider struct {
 
 	activeStream atomic.Bool
 
-	// contextReport tracks the context occupancy Claude Code reports (display only).
+	// contextReport tracks the context occupancy Claude Code reports. Only its
+	// window is acted on, through knownWindow, to size full replays.
 	contextReport claudeContextReport
+	knownWindow   claudeKnownWindow
 
 	// activeInput keeps Claude's stream-json stdin open for native control
 	// requests while a turn is running. RequestInlineFlush uses it to interrupt
@@ -179,6 +181,7 @@ func (p *ClaudeBinProvider) ResetConversation() {
 	p.owner = ""
 	p.messagesSent = 0
 	p.transcriptDigest = ""
+	p.rememberWindow()
 	p.contextReport = claudeContextReport{}
 	p.lastSystemPrompt, p.sessionWorkingDir = "", ""
 	// There is no session left to branch from, so a pending branch request would
@@ -395,15 +398,19 @@ func (p *ClaudeBinProvider) Stream(ctx context.Context, req core.Request) (core.
 			defer p.activeStream.Store(false)
 		}
 
-		if !req.Ephemeral && p.sessionID != "" && !p.resumeBoundaryValid(req.Messages) {
+		if !req.Ephemeral && p.sessionID != "" && !p.resumeBoundaryValid(claudeStableMessages(req)) {
 			runtimeoutput.Warn("claude-bin resume boundary no longer matches the request transcript; resetting conversation state",
-				"messages_sent", p.messagesSent, "request_messages", len(req.Messages))
+				"messages_sent", p.messagesSent, "request_messages", len(claudeStableMessages(req)))
 			p.ResetConversation()
 		}
 
 		if !req.Ephemeral {
 			selector, _ := p.requestModelSelector(req.Model)
 			p.contextReport.useSelector(selector)
+		}
+
+		if err := p.checkReplaySize(req); err != nil {
+			return err
 		}
 
 		// Build the command arguments, passing events channel for tool execution routing.
@@ -465,26 +472,8 @@ func (p *ClaudeBinProvider) Stream(ctx context.Context, req core.Request) (core.
 			args = withoutThinkingDisplay(args)
 			err = p.executeClaudeCommand(ctx, args, effort, userPrompt, req.WorkingDir, debug, send, req.Ephemeral, exposeToolBridge)
 		}
-		if err != nil && isPromptTooLong(err) {
-			// Retry with progressively more aggressive truncation
-			retryLimits := []int{maxToolResultCharsOnRetry, maxToolResultCharsOnAggressiveRetry}
-			prevLen := len(userPrompt)
-			for _, limit := range retryLimits {
-				truncated := truncateToolResultsAt(messagesToSend, limit)
-				retryPrompt := buildPrompt(truncated)
-				if len(retryPrompt) >= prevLen {
-					runtimeoutput.Warn("prompt too long but truncation did not reduce size, not retrying",
-						"limit", limit)
-					break
-				}
-				runtimeoutput.Info("prompt too long, retrying with truncated tool results",
-					"original_len", prevLen, "truncated_len", len(retryPrompt), "limit", limit)
-				prevLen = len(retryPrompt)
-				err = p.executeClaudeCommand(ctx, args, effort, retryPrompt, req.WorkingDir, debug, send, req.Ephemeral, exposeToolBridge)
-				if err == nil || !isPromptTooLong(err) {
-					break
-				}
-			}
+		if shorter := standaloneRetryPrompt(req, err, userPrompt, messagesToSend, buildPrompt); shorter != "" {
+			err = p.executeClaudeCommand(ctx, args, effort, shorter, req.WorkingDir, debug, send, req.Ephemeral, exposeToolBridge)
 		}
 		p.recordTurnBoundary(req, resumedSessionID, err)
 		// A bound port does not prove a responsive MCP handshake. Retire
@@ -494,21 +483,10 @@ func (p *ClaudeBinProvider) Stream(ctx context.Context, req core.Request) (core.
 		}
 
 		if err != nil {
-			return err
+			return p.condensableError(req, err)
 		}
 		return send.Send(core.Event{Type: core.EventDone})
 	}), nil
-}
-
-func (p *ClaudeBinProvider) messagesForClaudeTurn(req core.Request) []core.Message {
-	messages := req.Messages
-	if !req.Ephemeral && p.sessionID != "" && p.messagesSent > 0 && p.messagesSent < len(messages) {
-		messages = messages[p.messagesSent:]
-		if delivery := claudeResumeDelivery(messages); len(delivery) > 0 {
-			messages = delivery
-		}
-	}
-	return messages
 }
 
 func (p *ClaudeBinProvider) newClaudeCommandError(cmdErr error, exitCode int, args []string, effort, userPrompt, workingDir string, toolsExecuted bool, stdoutTail, stderrTail []string) *ClaudeCommandError {
@@ -1424,14 +1402,6 @@ func extractClaudeAssistantText(msg claudeAssistantMessage) string {
 func isPromptTooLong(err error) bool {
 	return strings.Contains(strings.ToLower(err.Error()), "prompt is too long")
 }
-
-// maxToolResultCharsOnRetry is the maximum character length for each tool result
-// when retrying after a "prompt too long" error (~5.7K tokens at 3.5 chars/token).
-const maxToolResultCharsOnRetry = 20_000
-
-// maxToolResultCharsOnAggressiveRetry is used for the second retry with much
-// more aggressive truncation (~1.4K tokens at 3.5 chars/token).
-const maxToolResultCharsOnAggressiveRetry = 5_000
 
 // truncateToolResultsAt returns a copy of messages with oversized tool result
 // content truncated to maxChars runes.

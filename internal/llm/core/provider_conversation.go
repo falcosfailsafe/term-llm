@@ -9,6 +9,9 @@ package core
 type ProviderConversation struct {
 	Messages    []Message
 	TurnContext []Message
+	// CanCondense lets a provider return HistoryTooLargeError instead of
+	// replaying an oversized history; the engine shortens it and retries.
+	CanCondense bool
 }
 
 // WithTurnContext inserts request-only policy before the latest user message,

@@ -43,6 +43,11 @@
       "text": " 13 × 17."
     },
     {
+      "type": "reasoning_delta",
+      "reasoning_kind": "encrypted",
+      "encrypted": "term-llm.anthropic.blocks.v1:{\"blocks\":[{\"type\":\"thinking\",\"thinking\":\"221 = 13 × 17, so no.\",\"signature\":\"EqICCqgBCBIYAipAWLUnx0EQ1W319LoMxi/90ZEWFKzqffpZQwCc63Yy33VravcwGjGLWzF6//tiGZw9cRLqodfvssegbYbuBaboSDIRY2xhdWRlLXNvbm5ldC00LTY4AEIIdGhpbmtpbmdaJDFmNWY0NjRjLWIxZmItNDM5Mi04M2Q0LWIyOGYzMTFiMmZiNZoBEwoRY2xhdWRlLXNvbm5ldC00LTaoAdmysNYGEgw+Sa9zSzL/b1Hb2okaDJp27X/OOqg2K+sGnyIwBVEZGcO3jJgAxrXHWfuJzHJ2dnCtlSZac0vcEJCCGjWSsTVpGcSq/cMLEBB17JXZKic1SDJ6CV2k5IMVzV2/pu+tNjQ9s89PIDUpltJuNO0bsjlcTmFfJe4YAQ==\"},{\"type\":\"text\",\"text_bytes\":19}]}"
+    },
+    {
       "type": "usage",
       "usage": {
         "InputTokens": 16,

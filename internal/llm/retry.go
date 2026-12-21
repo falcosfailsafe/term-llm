@@ -458,6 +458,13 @@ func (r *RetryProvider) forwardAttempt(ctx context.Context, stream core.Stream, 
 			if live {
 				return &corestream.ReplayUnsafeError{Err: event.Err}
 			}
+			// A refusal is final and can be billed, so keep its usage.
+			var refusal *core.RefusalError
+			if errors.As(event.Err, &refusal) {
+				if err := flushEvents(send, buffered); err != nil {
+					return err
+				}
+			}
 			return event.Err
 		}
 
@@ -512,6 +519,12 @@ func isRetryable(err error) bool {
 	// Never reinterpret an unsafe replay as a transient transport error.
 	var ce *corestream.ReplayUnsafeError
 	if errors.As(err, &ce) {
+		return false
+	}
+
+	// Checked before the message heuristics, which could match the explanation.
+	var refusal *core.RefusalError
+	if errors.As(err, &refusal) {
 		return false
 	}
 

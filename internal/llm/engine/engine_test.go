@@ -901,8 +901,8 @@ func TestEngineExternalSearchStopsAfterMaxLoops(t *testing.T) {
 	}
 
 	last := provider.calls[len(provider.calls)-1]
-	if !hasSystemText(last.Messages, stopSearchToolHint) {
-		t.Fatalf("expected stop hint in final request")
+	if hint := last.Messages[len(last.Messages)-1]; hint.Role != core.RoleDeveloper || core.MessageText(hint) != stopSearchToolHint {
+		t.Fatalf("last message = %+v, want the stop hint", hint)
 	}
 }
 
@@ -1172,20 +1172,6 @@ func countAssistantMessages(messages []core.Message) int {
 		}
 	}
 	return count
-}
-
-func hasSystemText(messages []core.Message, text string) bool {
-	for _, msg := range messages {
-		if msg.Role != core.RoleSystem {
-			continue
-		}
-		for _, part := range msg.Parts {
-			if part.Type == core.PartText && strings.Contains(part.Text, text) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // delayingTool simulates a slow tool that takes a specified duration

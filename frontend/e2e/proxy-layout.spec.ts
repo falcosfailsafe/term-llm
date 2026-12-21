@@ -1417,10 +1417,12 @@ for (const width of [1440, 1024, 833, 832, 641, 640, 390, 320]) {
 
 test('proxy Debug toggles capture and safely browses bounded payloads on mobile', async ({
   page,
-}) => {
+}, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
   let enabled = false;
   let changes = 0;
+  const defaultHidden = ['auth', 'cookie', 'secret'];
+  let hidden = defaultHidden;
   const payload = '<script>window.debugInjected=true</script>' + 'x'.repeat(70_000) + 'PAYLOAD END';
   await page.route('http://proxy.test/_proxy/api/debug**', async (route) => {
     const request = route.request();
@@ -1429,13 +1431,18 @@ test('proxy Debug toggles capture and safely browses bounded payloads on mobile'
       if (request.method() === 'POST') {
         const body = request.postDataJSON();
         if (body.enabled) expect(body.acknowledge_sensitive).toBe(true);
-        enabled = body.enabled;
-        changes++;
+        if (body.hidden_headers) hidden = body.hidden_headers;
+        else {
+          enabled = body.enabled;
+          changes++;
+        }
       }
       return route.fulfill({
         json: {
           enabled,
           directory: '/synthetic/debug-payloads',
+          hidden_headers: hidden,
+          default_hidden_headers: defaultHidden,
           preview_limit_bytes: 65_536,
           remaining_bytes: 256 << 20,
           record_count: 1,
@@ -1493,6 +1500,14 @@ test('proxy Debug toggles capture and safely browses bounded payloads on mobile'
   const disable = page.getByRole('button', { name: 'Disable capture', exact: true });
   await expect(disable).toBeEnabled();
   expect(changes).toBe(1);
+  await page.getByText('Hidden header values', { exact: true }).click();
+  const patterns = page.getByLabel('Hide values when the header name matches', { exact: true });
+  await expect(patterns).toHaveValue(defaultHidden.join('\n'));
+  await patterns.fill('auth\n^x-employee');
+  await page.screenshot({ path: testInfo.outputPath('debug-hidden-headers.png'), fullPage: true });
+  await page.getByRole('button', { name: 'Save patterns', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Save patterns', exact: true })).toBeDisabled();
+  expect(hidden).toEqual(['auth', '^x-employee']);
   await page.getByLabel('Capture', { exact: true }).selectOption('px_fixture');
   await page.getByLabel('File', { exact: true }).selectOption('response.body');
   const preview = page.getByLabel('Capture preview', { exact: true });

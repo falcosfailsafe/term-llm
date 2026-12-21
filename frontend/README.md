@@ -284,7 +284,9 @@ work happened; do not suggest automatic retries.
 The **Debug** tab explicitly enables/disables raw payload capture for the running
 process, with a sensitive-data confirmation before enabling. The fixed private
 archive defaults to the proxy state directory's `debug-payloads`; a CLI directory
-flag overrides it and enables startup capture. Admin-only APIs list captures and
+flag overrides it and enables startup capture. **Hidden header values** edits the
+header-name patterns redacted from new captures; saving applies without a restart,
+and refreshing never discards an unsaved edit. Admin-only APIs list captures and
 return bounded UTF-8/base64 previews, with offset paging for large files. Render
 payloads only as text, never HTML/markdown; do not persist them in browser storage,
 URLs, caches or the service worker. Navigation/sign-out disposes preview content
