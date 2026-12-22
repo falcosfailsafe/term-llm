@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/term-llm/term-llm/internal/proxyclient"
@@ -43,8 +44,9 @@ func (c *Config) bindDiscoveredProxy(root, token string, catalog *proxyDiscovery
 		return nil, err
 	}
 	classification := c.Classify.bindProxy(root, token, c.Proxy.Providers, catalog, direct, served)
+	embeddings := c.Embed.bindProxy(root, token, c.Proxy.Providers, catalog, direct, served)
 	c.resolveProxySlots(file, catalog.Defaults, served)
-	return append(append(ancillary, bindings...), classification...), validateProviderModels(c)
+	return slices.Concat(ancillary, bindings, classification, embeddings), validateProviderModels(c)
 }
 
 func selectedProxyRoutes(catalog *proxyDiscoveryCatalog, selected proxySelection, direct map[string]bool) (inference, features map[string]discoveredProxyRoute, err error) {

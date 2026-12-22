@@ -315,6 +315,9 @@ func decodeConfig(file *fileSettings, prepareProxy func(*Config, *fileSettings) 
 	if err := cfg.ValidateCommit(); err != nil {
 		return nil, err
 	}
+	if err := cfg.Embed.ValidateProviders(); err != nil {
+		return nil, err
+	}
 	if err := cfg.Guardian.Classify.Validate(); err != nil {
 		return nil, err
 	}

@@ -49,9 +49,10 @@ MCP are two routes of provider `exa`. Each provider belongs to one family:
 **Inference**, **Search**, **Media**, **Embeddings**, **Classification**, **Relay** or
 [**MCP**](#connect-a-remote-mcp-server). Remote MCP providers have a dedicated
 client URL and approval flow. They are not profiles in `proxy.providers`.
-Search, media and embeddings presets use their canonical provider names.
-Inference and classification presets can have separately named providers such
-as `chatgpt-work` and `jev-work`.
+Search, media, Jina and Voyage presets use their canonical provider names.
+Inference, classification and
+[OpenAI-compatible embeddings](#embeddings-servers) presets can have separately
+named providers such as `chatgpt-work` and `jev-work`.
 
 The server computes one status dot across a provider's routes, including subpath
 rules. If several conditions apply, the first matching row wins:
@@ -61,15 +62,23 @@ rules. If several conditions apply, the first matching row wins:
 | Red | **API key missing** (even on a disabled route), **Sign-in needed** (account not ready or refreshing, or a token-only account has expired), or **Migration needed** (legacy native account), in that order. |
 | Grey | **Disabled** — all routes are disabled. |
 | Red | The upstream rejected the credentials. |
-| Orange | **Refreshing sign-in**, **Unencrypted upstream** (an enabled route uses HTTP outside loopback), or **Partly disabled**, in that order. |
+| Orange | **Refreshing sign-in**, **Unencrypted upstream** (an enabled route uses HTTP to a public address or name), or **Partly disabled**, in that order. |
 | Orange | A temporary upstream problem, such as repeated server errors or rate limiting. |
 | Green | A client request completed successfully or a manual test passed in the last 24 hours. |
 | Grey | No recent success for the current connection. This is not a failure. |
 
+HTTP to a local upstream is not flagged. Local means a loopback, private,
+link-local or `100.64.0.0/10` (Tailscale) address, a name without a dot, or a
+name ending in `.localhost`, `.local`, `.lan`, `.internal`, `.home.arpa` or
+`.ts.net`. The proxy does not look up other names, so use the IP address if a
+public-looking name points to a private host. These routes still need
+**Allow insecure HTTP upstream**.
+
 The proxy learns from traffic rather than polling upstreams. Refresh the page
 state to see new activity. A successful request is evidence for the route used,
 not a guarantee that every operation or client works. A change to credentials
-or destination invalidates old evidence; renaming a label does not. On
+or destination, or renaming the provider, invalidates old evidence; changing
+the label does not. On
 inference providers, a client `GET` refused with a 4xx other than 429 (such as
 a gateway that denies `GET /models`) does not change the dot. Inference requests
 decide it.
@@ -78,9 +87,33 @@ decide it.
 many clients have access; a filter appears once the list is long. Selecting a
 provider opens its tabs: **Access** (approve, create or remove clients),
 **Connection** (routes, upstream credentials and accounts), **Client config**
-(inference providers' term-llm settings), **Settings** (label and
-**Delete provider**) and **Test** (upstream checks). Each route's facts say which credential the client sends
+(inference providers' term-llm settings), **Settings** (name, label and
+**Delete provider**) and **Test** (upstream checks). The page URL names the
+selected provider, so you can reload or bookmark it. Each route's facts say which credential the client sends
 and which one the proxy adds upstream.
+
+To rename a provider, open **Settings**, enter the new name under **Rename provider** and select
+**Rename**. Approved clients keep their access, and the provider's credential,
+client settings, default slots and price cards carry over. Routes named after
+the provider are renamed with it, but their local prefixes stay the same, so
+existing URLs keep working.
+
+After a rename:
+
+- update any client that selects the provider by name, for example in
+  `proxy.providers`, `proxy.direct` or `embed.provider`. Running term-llm
+  clients see the new name after a restart;
+- open WebSocket connections through the provider are closed, and clients must
+  reconnect;
+- requests and spending already recorded stay under the old name; and
+- for an embeddings server, run `term-llm memory mine` on its clients.
+  Stored vectors are tied to the provider name.
+
+Search and media providers, Jina and Voyage AI keep their built-in names. With
+the operator secret, automation can send
+`{"revision": 12, "name": "new-name"}` to `PUT /_proxy/api/providers/<name>`.
+If operator YAML manages the proxy, edit the file instead; clients then need
+approval for the new route name.
 
 Approving a client for a provider authorizes all of that provider's current
 routes, not other providers or future routes. If you add a route, the client
@@ -1010,6 +1043,61 @@ For a manual binding, set the classifier's `base_url` to the local route URL
 without `/v1` or the model path. Set `api_key` to a reference to the scoped
 client token. Adding a preset leaves existing routes and grants unchanged.
 
+### Embeddings servers
+
+Use the **OpenAI-compatible embeddings** preset for TEI, vLLM, LiteLLM or any
+other server with an OpenAI-style `/embeddings` endpoint. Choose a provider
+name, enter the upstream root without `/embeddings` (`https://` or
+[`srv://`](#dns-srv-upstreams)), the model and, if needed, a key. The route
+allows only `POST /embeddings`. **Test** embeds a short sample.
+
+To make it work without any client configuration, approve the clients and choose
+the provider under **Client defaults → Embeddings** (`defaults: {embed: tei}` in
+YAML). Without a default, a client selects it by name:
+
+```yaml
+embed:
+  provider: tei
+```
+
+A local `embed.provider` always wins over the proxy default, so remove it from
+clients that should follow the default. The default takes precedence over
+picking a provider from local Gemini or OpenAI keys.
+
+The client gets the endpoint and model from discovery and sends its scoped
+token. A local `embed.providers.tei.model` overrides the advertised model;
+local endpoint, key and headers for that name are ignored while it is bound.
+
+Vectors from different models cannot be compared. After you change the default,
+or the model under **Settings**, run `term-llm memory mine` on affected clients
+to rebuild their stored vectors. Memory search relies on keyword matches until
+then.
+
+If a client has a `proxy.providers` allowlist, add the provider name to it. To
+keep a same-named local server direct, list the name in `proxy.direct`. Clients
+that predate named embeddings providers do not see them; upgrade those clients.
+
+In YAML, `client` accepts only `model` for these providers:
+
+```yaml
+providers:
+  tei:
+    label: Qwen3 embeddings
+    client: {model: Qwen/Qwen3-Embedding-8B}
+routes:
+  - name: tei
+    provider: tei
+    profile: openai-embeddings
+    local_prefix: /tei/
+    upstream: srv://_tei._tcp.example.com/v1
+    caller_auth: {header: Authorization, prefix: "Bearer "}
+    set_headers:
+      Authorization: {secret: tei, prefix: "Bearer "}
+    allow: ["POST =/embeddings"]
+secrets:
+  tei: {stored: tei}
+```
+
 ### Search and fetch presets
 
 Add one provider and approve its current routes for the client. Exa and Jina each
@@ -1151,10 +1239,10 @@ instead. If you also have a top-level `proxy` block, give it an explicit
 ### Client defaults
 
 The proxy can set one default **route** per slot: `search`, `fetch`, `image`,
-`audio`, `music`, `transcription` or `classify`. Use **Client defaults**, or set
+`audio`, `music`, `transcription`, `embed` or `classify`. Use **Client defaults**, or set
 `defaults` in the proxy YAML, for example `defaults: {search: exa-mcp, fetch: jina-reader, classify: typesafe}`.
-The route's profile must serve that slot. Only `classify` accepts a custom
-provider name. Naming a route distinguishes Exa REST from Exa MCP.
+The route's profile must serve that slot. Only `classify` and `embed` accept a
+custom provider name. Naming a route distinguishes Exa REST from Exa MCP.
 
 An explicit client selector such as `search.provider` or `search.fetch_provider`
 wins. Classification follows the same precedence: command-line `-p`, then local
@@ -1170,8 +1258,9 @@ they keep the built-in selectors (`exa_mcp` and `jina`, respectively). For examp
 with both Exa routes bound, search defaults to Exa MCP; with only Brave bound, it
 selects Brave. Media slots keep their built-in selectors unless there is an
 applicable operator default. An unavailable route or a direct fallback does not
-count as bound for this choice. There is no proxy default for `embed.provider`,
-and inference providers are selected by name, not by a slot default.
+count as bound for this choice. Without an `embed` default, clients keep their
+usual [embedding provider choice](#embeddings-servers). Inference providers are
+selected by name, not by a slot default.
 
 ### Client discovery
 
@@ -1189,6 +1278,8 @@ classification providers so older clients can still discover their other routes.
 Add `classification-default` to receive `defaults.classify` and
 `classification-names` to discover custom names. Clients ignore names that
 conflict with their own built-ins. Hidden routes cannot supply defaults.
+Add `embedding-names` to receive [named embeddings providers](#embeddings-servers)
+and `embedding-default` to receive `defaults.embed`.
 Add `stall-guard` to receive provider and model [stall guard settings](#stall-guard-for-approved-clients).
 Without it the proxy omits both levels, even when a model has other settings.
 These capabilities do not grant route access.

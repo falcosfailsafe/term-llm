@@ -110,8 +110,8 @@ func (c *Config) proxyProviderSelection(catalog *proxyDiscoveryCatalog) (proxySe
 		}
 		if provider, ok := catalog.Providers[name]; ok {
 			selected.providers[name] = true
-			if provider.Family == "classification" {
-				continue // Classifier IDs do not select same-named inference aliases.
+			if provider.Family == "classification" || provider.namedEmbedding() {
+				continue // Capability provider IDs do not select same-named inference aliases.
 			}
 			for _, r := range provider.Routes {
 				if r.Profile != "" && canonicalProxyProfile(name, r.Profile) {
@@ -127,7 +127,7 @@ func (c *Config) proxyProviderSelection(catalog *proxyDiscoveryCatalog) (proxySe
 			continue
 		}
 		if p, ok := proxyprofile.ByID(name); ok {
-			if p.ClassifyProvider == "" {
+			if p.ClassifyProvider == "" && p.EmbedProvider == "" {
 				expandProxyProfile(selected.profiles, name)
 			}
 			continue
@@ -169,10 +169,11 @@ func (c *Config) directProxyExceptions(catalog *proxyDiscoveryCatalog) (map[stri
 		builtin, builtinName := BuiltinProvider(name)
 		_, configured := c.Providers[name]
 		_, classifier := c.Classify.Providers[name]
+		_, embedder := c.Embed.Providers[name]
 		_, discovered := catalog.Providers[name]
 		_, mcp := catalog.MCPServers[name]
 		id, qualified := strings.CutPrefix(name, "mcp:")
-		if seen[name] || !(profile || builtinName || configured || classifier || discovered || mcp || qualified && proxyRouteName.MatchString(id)) {
+		if seen[name] || !(profile || builtinName || configured || classifier || embedder || discovered || mcp || qualified && proxyRouteName.MatchString(id)) {
 			return nil, fmt.Errorf("proxy.direct must contain unique known integration names")
 		}
 		seen[name] = true

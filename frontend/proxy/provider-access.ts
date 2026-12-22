@@ -365,6 +365,7 @@ export function providerAccess(
       heading: 'h4',
       getToken: () => token.value,
       onTokenFallback: () => selectCopyField(token),
+      embedDefault: state.defaults?.embed,
     });
     const footer = actions(dismiss);
     footer.classList.add('client-token-footer');

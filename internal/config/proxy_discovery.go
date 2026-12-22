@@ -137,7 +137,7 @@ func fetchProxyProvidersHTTP(root, token string) (*proxyDiscoveryCatalog, error)
 		req.Header.Set("Accept", "application/json")
 		if version == "v2" {
 			req.Header.Set(proxyprofile.ClassificationDiscoveryHeader,
-				proxyprofile.ClassificationDiscoveryCapability+", "+proxyprofile.ClassificationDefaultCapability+", "+proxyprofile.ClassificationNamesCapability+", "+proxyprofile.StallGuardDiscoveryCapability+", "+proxyprofile.MCPDiscoveryCapability)
+				proxyprofile.ClassificationDiscoveryCapability+", "+proxyprofile.ClassificationDefaultCapability+", "+proxyprofile.ClassificationNamesCapability+", "+proxyprofile.EmbeddingNamesCapability+", "+proxyprofile.EmbeddingDefaultCapability+", "+proxyprofile.StallGuardDiscoveryCapability+", "+proxyprofile.MCPDiscoveryCapability)
 		}
 		return client.Do(req)
 	}
@@ -256,7 +256,11 @@ func discoveryRouteProfile(p proxyDiscoveredProvider, r proxyDiscoveredRoute) (p
 	if (p.Family == "classification") != classifier || classifier && (len(p.Routes) != 1 || r.WebSocket) {
 		return profile, false, fmt.Errorf("proxy provider %q returned an invalid classification route %q", p.ID, r.Name)
 	}
-	return profile, !classifier || !proxyprofile.ReservedClassifierName(p.ID, profile.ID), nil
+	embedder := profile.EmbedProvider != ""
+	if embedder && (p.Family != "embeddings" || len(p.Routes) != 1 || r.WebSocket) {
+		return profile, false, fmt.Errorf("proxy provider %q returned an invalid embeddings route %q", p.ID, r.Name)
+	}
+	return profile, !(classifier || embedder) || !proxyprofile.ReservedAlias(p.ID, profile.ID), nil
 }
 
 func validateDiscoveredProvider(p proxyDiscoveredProvider) error {
@@ -269,7 +273,7 @@ func validateDiscoveredProvider(p proxyDiscoveredProvider) error {
 		return fmt.Errorf("proxy provider %q has no routes", p.ID)
 	}
 	if p.Config != nil {
-		if p.Family != "inference" {
+		if p.Family != "inference" && !p.namedEmbedding() {
 			return fmt.Errorf("proxy provider %q returned client config outside the inference family", p.ID)
 		}
 		if err := p.Config.Validate(); err != nil {

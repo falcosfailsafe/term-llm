@@ -656,7 +656,7 @@ it('keeps billing choices concise and technical guidance and preview in closed A
   const advanced = getByLabelText(form, 'Usage measurement').closest('details')!;
   expect(advanced.querySelector('summary')).toHaveTextContent(/^Advanced$/);
   expect(advanced.open).toBe(false);
-  expect(advanced.textContent).toContain('Names are permanent');
+  expect(advanced.textContent).toContain('Names use letters');
   expect(advanced.textContent).toContain('does not change provider charges');
   expect(advanced.contains(form.querySelector('.preview'))).toBe(true);
   expect(form.querySelector('.route-form-grid small')).toBeNull();

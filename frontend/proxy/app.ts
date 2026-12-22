@@ -19,7 +19,7 @@ import {
   type ProxyTab,
   type UIContext,
 } from './dom';
-import { routesView } from './routes';
+import { providerQueryKey, routesView } from './routes';
 import { adminView } from './admin';
 import { credentialsView } from './credentials';
 import { callersView } from './security';
@@ -79,6 +79,7 @@ export function mountProxy(
   let currentURL = window.location.href;
   function writeTab(push = false) {
     const url = new URL(window.location.href);
+    if (tab !== 'Routes') url.searchParams.delete(providerQueryKey);
     if (tab === 'Home') url.searchParams.delete('tab');
     else {
       url.searchParams.set('tab', tab.toLowerCase());
@@ -453,12 +454,12 @@ export function mountProxy(
       });
       tools.append(reload);
     }
+    const syncURL = () => {
+      currentURL = window.location.href;
+    };
     const views: Record<Tab, () => HTMLElement> = {
-      Home: () =>
-        homeView(snapshot, api, context, () => {
-          currentURL = window.location.href;
-        }),
-      Routes: () => routesView(snapshot, api, context, focusKey),
+      Home: () => homeView(snapshot, api, context, syncURL),
+      Routes: () => routesView(snapshot, api, context, focusKey, syncURL),
       Secrets: () => credentialsView('secrets', snapshot, api, context, focusKey),
       Exchanges: () => credentialsView('exchanges', snapshot, api, context, focusKey),
       Clients: () => callersView(snapshot, api, context),

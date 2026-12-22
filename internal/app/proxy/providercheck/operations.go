@@ -139,7 +139,7 @@ func prepareEmbeddingsOp(op preparedOp, p Probe) (preparedOp, string) {
 	if msg != "" {
 		return preparedOp{}, msg
 	}
-	body, err := buildEmbeddingBody(p.profile, text)
+	body, err := buildEmbeddingBody(p.profile, p.model, text)
 	if err != nil {
 		return preparedOp{}, "Could not build the test request"
 	}
@@ -225,8 +225,16 @@ func classifyCodec(profile string, req classify.Request) ([]byte, func([]byte) (
 	}
 }
 
-func buildEmbeddingBody(profile, text string) ([]byte, error) {
+func buildEmbeddingBody(profile, model, text string) ([]byte, error) {
 	switch profile {
+	case "openai-embeddings":
+		return json.Marshal(struct {
+			Model string   `json:"model,omitempty"`
+			Input []string `json:"input"`
+		}{
+			Model: model,
+			Input: []string{text},
+		})
 	case "voyage":
 		return json.Marshal(struct {
 			Model string   `json:"model"`

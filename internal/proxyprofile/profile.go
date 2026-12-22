@@ -18,6 +18,12 @@ const ClassificationDefaultCapability = "classification-default"
 // ClassificationNamesCapability allows classifier IDs distinct from the route profile.
 const ClassificationNamesCapability = "classification-names"
 
+// EmbeddingNamesCapability allows embedding providers that clients select by name.
+const EmbeddingNamesCapability = "embedding-names"
+
+// EmbeddingDefaultCapability allows the embed slot in discovery defaults.
+const EmbeddingDefaultCapability = "embedding-default"
+
 // StallGuardDiscoveryCapability opts in to proxy-distributed stall guard policy.
 const StallGuardDiscoveryCapability = "stall-guard"
 
@@ -33,6 +39,7 @@ type Profile struct {
 	Slots                                                 map[string]string // Feature slot to client selector.
 	Allow                                                 []string          // Method and path entries for scoped routes.
 	ClassifyProvider                                      string            // Built-in classifier selector; bound by the typed client binder.
+	EmbedProvider                                         string            // Provider type for embeddings routes selected by name.
 	Provider                                              providerspec.Type
 	WebSocket                                             bool
 	Bindings                                              []Binding
@@ -146,6 +153,11 @@ func All() []Profile {
 			ID: "voyage", Family: "embeddings", Label: "Voyage", Upstream: "https://api.voyageai.com/v1", Header: "Authorization", Prefix: "Bearer ", Billing: "pay_as_you_go",
 			Slots:    map[string]string{"embed": "voyage"},
 			Bindings: []Binding{{"embed.voyage.base_url", "embed.voyage.api_key"}},
+		},
+		{
+			ID: "openai-embeddings", Family: "embeddings", Label: "OpenAI-compatible embeddings", EmbedProvider: "openai_compatible",
+			Header: "Authorization", Prefix: "Bearer ", Billing: "unspecified",
+			Allow: []string{"POST =/embeddings"},
 		},
 		{
 			ID: "typesafe", Family: "classification", Label: "TypeSafe", ClassifyProvider: "typesafe",
@@ -280,10 +292,10 @@ func CanonicalParent(id string) string {
 	return id
 }
 
-// ReservedClassifierName keeps new aliases from shadowing built-in selectors
-// and integration IDs. Don't apply it when loading previously saved routes:
+// ReservedAlias keeps new classifier and embedding provider names from
+// shadowing built-in selectors and integration IDs. Don't apply it when loading previously saved routes:
 // the set of built-ins can grow between releases.
-func ReservedClassifierName(provider, profile string) bool {
+func ReservedAlias(provider, profile string) bool {
 	if provider == profile {
 		return false
 	}
@@ -298,6 +310,32 @@ func ReservedClassifierName(provider, profile string) bool {
 	return false
 }
 
+// DiscoverableBy reports whether a client with these capabilities can accept
+// the provider. Older clients reject the entire catalog if it contains a
+// classifier whose ID differs from its profile, or client settings on an
+// embeddings provider.
+func (p Profile) DiscoverableBy(provider string, caps map[string]bool) bool {
+	switch {
+	case p.ClassifyProvider != "":
+		return caps[ClassificationDiscoveryCapability] && (provider == p.ID || caps[ClassificationNamesCapability])
+	case p.EmbedProvider != "":
+		return caps[EmbeddingNamesCapability]
+	}
+	return true
+}
+
+// DefaultDiscoverableBy reports whether a client with these capabilities
+// accepts a default for the slot. Older clients reject slots they do not know.
+func DefaultDiscoverableBy(slot string, caps map[string]bool) bool {
+	switch slot {
+	case "classify":
+		return caps[ClassificationDefaultCapability]
+	case "embed":
+		return caps[EmbeddingDefaultCapability]
+	}
+	return true
+}
+
 // DefaultSelector returns the client selector when the route may set this default.
 func (p Profile) DefaultSelector(provider, slot string) string {
 	switch slot {
@@ -306,7 +344,10 @@ func (p Profile) DefaultSelector(provider, slot string) string {
 			return provider
 		}
 		return p.ClassifyProvider
-	case "search", "fetch", "image", "audio", "music", "transcription":
+	case "embed", "search", "fetch", "image", "audio", "music", "transcription":
+		if slot == "embed" && p.EmbedProvider != "" {
+			return provider
+		}
 		if p.Slots[slot] != "" && provider == CanonicalParent(p.ID) {
 			return p.Slots[slot]
 		}

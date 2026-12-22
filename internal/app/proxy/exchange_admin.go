@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/term-llm/term-llm/internal/app/proxy/exchange"
+	"github.com/term-llm/term-llm/internal/app/proxy/providerrename"
 	"github.com/term-llm/term-llm/internal/app/proxy/secretbox"
 )
 
@@ -120,7 +121,7 @@ func (s *Service) changeExchange(w http.ResponseWriter, r *http.Request) {
 		}
 		c.Exchanges[in.Name] = *in.Exchange
 	}
-	s.commitProviderEdit(w, r, c, s.snap.secrets, "", nil, http.StatusOK)
+	s.commitProviderEdit(w, r, c, s.snap.secrets, "", nil, http.StatusOK, providerrename.Rename{})
 }
 
 // A draft test always uses an isolated source, never the live token cache.

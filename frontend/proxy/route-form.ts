@@ -213,7 +213,7 @@ export function routeForm(
   const advancedContent = [
     el(
       'p',
-      'Names are permanent (letters, numbers, - or _). Local prefixes must be unique non-root paths ending in /. Upstream URLs cannot include credentials, a query or a fragment.',
+      'Names use letters, numbers, - or _. Local prefixes must be unique non-root paths ending in /. Upstream URLs cannot include credentials, a query or a fragment.',
     ),
     el(
       'p',
@@ -241,7 +241,10 @@ export function routeForm(
         'Include the trailing space, e.g. "Bearer ". Authenticates proxy clients only.',
       ),
     );
-  const coreGrid = el('div', field('Name', name));
+  const coreGrid = el(
+    'div',
+    field('Name', name, route ? 'To change this, rename the provider under Settings.' : ''),
+  );
   coreGrid.className = 'route-form-grid';
   const technical = preset ? advanced : coreGrid;
   technical.append(field('Local prefix', local));

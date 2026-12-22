@@ -38,7 +38,7 @@ const SEARCH_PROFILES = new Set([
 const CLASSIFICATION_PROFILES = new Set(['typesafe', 'openai-decisions', 'cloudflare-clef']);
 
 // Matches primary embeddings profiles in internal/proxyprofile/profile.go (excludes companion jina-reader).
-const EMBEDDINGS_PROFILES = new Set(['voyage', 'jina']);
+const EMBEDDINGS_PROFILES = new Set(['voyage', 'jina', 'openai-embeddings']);
 
 // Matches media profiles with a read-only voice-listing endpoint.
 const VOICES_PROFILES = new Set(['elevenlabs']);

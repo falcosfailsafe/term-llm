@@ -545,7 +545,7 @@ Generate text embeddings using AI
 | `--file, -f` | stringArray | Input file(s) to embed (can be specified multiple times) |
 | `--format` | string | Output format: json, array, plain |
 | `--output, -o` | string | Write output to file instead of stdout |
-| `--provider, -p` | string | Override embedding provider (gemini, openai, chatgpt, venice, jina, voyage, ollama), optionally with model (e.g., venice:text-embedding-qwen3-8b) |
+| `--provider, -p` | string | Override embedding provider (gemini, openai, chatgpt, venice, jina, voyage, ollama, or an embed.providers name), optionally with model (e.g., venice:text-embedding-qwen3-8b) |
 | `--similarity` | bool | Compare texts by cosine similarity instead of outputting vectors |
 | `--task-type` | string | Gemini task type hint (e.g., RETRIEVAL_QUERY, RETRIEVAL_DOCUMENT, SEMANTIC_SIMILARITY) |
 

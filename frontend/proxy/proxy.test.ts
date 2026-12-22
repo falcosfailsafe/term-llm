@@ -134,6 +134,35 @@ describe('proxy navigation', () => {
   function activeTab(root: HTMLElement, name: string) {
     expect(getByRole(root, 'button', { name })).toHaveAttribute('aria-current', 'page');
   }
+  it('reopens the provider named in the URL after a reload and drops it on other tabs', async () => {
+    const other = { ...route, name: 'other', provider: 'other', local_prefix: '/other/' };
+    const { root, api, dispose } = setup(state({ routes: [route, other] }));
+    const selected = () => root.querySelector<HTMLElement>('.provider-detail')?.dataset.provider;
+    const param = () => new URLSearchParams(window.location.search).get('provider');
+    await waitFor(() => expect(selected()).toBe('Example'));
+    const entries = window.history.length;
+    fireEvent.click(providerItem(root, 'other'));
+    expect(param()).toBe('other');
+    expect(window.history.length).toBe(entries);
+
+    dispose();
+    disposals.push(mountProxy(root, api));
+    await waitFor(() => expect(selected()).toBe('other'));
+
+    await click(root, 'Debug');
+    expect(param()).toBeNull();
+    window.history.back();
+    await waitFor(() => expect(selected()).toBe('other'));
+    expect(param()).toBe('other');
+  });
+
+  it('corrects a link to a provider that no longer exists', async () => {
+    window.history.replaceState(null, '', '/_proxy/?tab=routes&provider=gone');
+    const { root } = setup(state({ routes: [route] }));
+    await waitFor(() => expect(providerItem(root, 'Example')).toBeVisible());
+    expect(window.location.search).toBe('?tab=routes&provider=Example');
+  });
+
   it('keeps Requests selected across refresh and remount without changing the mount path', async () => {
     window.history.replaceState(null, '', '/_proxy/?other=value#anchor');
     const { root, api, dispose } = setup();

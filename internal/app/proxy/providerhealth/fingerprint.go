@@ -126,14 +126,26 @@ func IdentityKey(routeFP, accountIdentity string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// UnencryptedUpstream reports whether an upstream scheme/host pair uses
-// cleartext HTTP to a non-loopback host.
+// localSuffixes are names that public DNS never serves, plus Tailscale's, whose
+// traffic is already encrypted between devices.
+var localSuffixes = []string{".localhost", ".local", ".lan", ".internal", ".home.arpa", ".ts.net"}
+
+// sharedAddressSpace is not publicly routable. Tailscale assigns from it.
+var sharedAddressSpace = netip.MustParsePrefix("100.64.0.0/10")
+
+// UnencryptedUpstream reports whether an upstream scheme/host pair sends
+// cleartext HTTP beyond this host and its private network. It never resolves
+// names, so any other name counts as public even if it has a private address.
 func UnencryptedUpstream(scheme, host string) bool {
 	if scheme != "http" {
 		return false
 	}
-	ip, _ := netip.ParseAddr(host)
-	return !strings.EqualFold(host, "localhost") && !ip.Unmap().IsLoopback()
+	if ip, err := netip.ParseAddr(host); err == nil {
+		ip = ip.Unmap()
+		return !ip.IsLoopback() && !ip.IsPrivate() && !ip.IsLinkLocalUnicast() && !sharedAddressSpace.Contains(ip)
+	}
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	return strings.Contains(host, ".") && !slices.ContainsFunc(localSuffixes, func(suffix string) bool { return strings.HasSuffix(host, suffix) })
 }
 
 func writeField(h hash.Hash, key, value string) {

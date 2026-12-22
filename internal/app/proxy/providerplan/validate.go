@@ -116,6 +116,9 @@ func validateProvider(id string, p Provider, routes []Route) error {
 	if family == "classification" {
 		return validateClassificationProvider(p, primary, routes)
 	}
+	if primary.EmbedProvider != "" {
+		return validateNamedEmbeddingProvider(p, routes)
+	}
 	inference := 0
 	for _, r := range routes {
 		profile, profiled := proxyprofile.ByID(r.Profile)
@@ -164,6 +167,23 @@ func validateClassificationProvider(p Provider, primary proxyprofile.Profile, ro
 		return fmt.Errorf("classification routes cannot use WebSocket or subpath rules")
 	}
 	return nil
+}
+
+// Clients select these embeddings providers by name. The only client setting
+// is the model, because a stored vector is tied to the model that made it.
+func validateNamedEmbeddingProvider(p Provider, routes []Route) error {
+	if len(routes) != 1 || routes[0].WebSocket || len(routes[0].Rules) != 0 {
+		return fmt.Errorf("named embeddings providers must own one route without WebSocket or subpath rules")
+	}
+	if p.Client == nil {
+		return nil
+	}
+	rest := *p.Client
+	rest.Model = ""
+	if !rest.IsZero() {
+		return fmt.Errorf("named embeddings providers accept only model in their client config")
+	}
+	return p.Client.Validate()
 }
 
 // ValidatePolicy checks syntax only: account existence and origin scope are

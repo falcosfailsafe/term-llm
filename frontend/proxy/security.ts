@@ -725,6 +725,7 @@ export function callersView(state: ProxyState, api: ProxyClient, context: UICont
           heading: 'h3',
           getToken: () => token.value,
           onTokenFallback: () => selectCopyField(token),
+          embedDefault: state.defaults?.embed,
         });
         if (configSnippet) panel.append(configSnippet);
         const routeNote = el(

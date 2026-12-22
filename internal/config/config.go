@@ -1933,20 +1933,8 @@ func IsKnownKey(keyPath string) bool {
 		return true
 	}
 
-	// Capability provider names are dynamic; fields use the canonical schema.
-	if strings.HasPrefix(keyPath, "classify.providers.") {
-		parts := strings.SplitN(keyPath, ".", 4)
-		if parts[2] == "" {
-			return false
-		}
-		if len(parts) == 3 {
-			return true
-		}
-		if strings.HasPrefix(parts[3], "headers.") {
-			// classify.providers.<name>.headers.<Header-Name> - arbitrary HTTP headers
-			return true
-		}
-		return KnownKeys["classify.providers.typesafe."+parts[3]]
+	if known, matched := isNamedProviderKey(keyPath); matched {
+		return known
 	}
 	if root, name, ok := strings.Cut(keyPath, ".headers."); ok && name != "" && KnownKeys[root+".headers"] {
 		return true

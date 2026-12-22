@@ -30,6 +30,9 @@ type Preset struct {
 	// features (dictation, embeddings, live) reach their fixed route names.
 	// A companion is never offered on its own in the picker.
 	Companions []string `json:"companions,omitempty"`
+	// NamedEmbedding presets take any provider name and need the model that
+	// clients should use, since clients select them as embed.provider.
+	NamedEmbedding bool `json:"named_embedding,omitempty"`
 }
 
 type PresetRule struct {
@@ -44,6 +47,7 @@ var Notes = map[string]string{
 	"typesafe":          "Runs Jev classification. Use this route's local prefix as the classifier base URL, without adding /v1.",
 	"openai-decisions":  "This route serves Decisions only. If needed, set OpenAI organization and project headers on the route.",
 	"cloudflare-clef":   "Enter the full Workers AI run root (ending in /ai/run) or AI Gateway Workers AI root (ending in /workers-ai), with the account and gateway IDs filled in. Do not append the model path.",
+	"openai-embeddings": "For TEI, vLLM, LiteLLM and other servers with an OpenAI-style /embeddings endpoint. To use it without client configuration, choose it for Embeddings under Client defaults.",
 	"openai":            "Set your client's base URL to this route's local prefix, without adding /v1 again.",
 	"anthropic":         "The client sends anthropic-version and beta headers unchanged. Put the client token in the client's API key field.",
 	"gemini":            "Use a header-based API key, not ?key=. The local route replaces the /v1beta API root.",
@@ -82,7 +86,7 @@ func NewPresets(profiles []proxyprofile.Profile, accountKind, native func(string
 		case "grok-bin", "opencode-go-messages", "opencode-go-gemini":
 			continue
 		}
-		preset := Preset{ID: p.ID, Label: p.Label, Upstream: p.Upstream, Auth: Auth{Header: p.Header, Prefix: p.Prefix}, Note: Notes[p.ID], Billing: p.Billing, WebSocket: p.WebSocket, AccountKind: p.Account, Family: p.Family, Allow: slices.Clone(p.Allow)}
+		preset := Preset{ID: p.ID, Label: p.Label, Upstream: p.Upstream, Auth: Auth{Header: p.Header, Prefix: p.Prefix}, Note: Notes[p.ID], Billing: p.Billing, WebSocket: p.WebSocket, AccountKind: p.Account, Family: p.Family, Allow: slices.Clone(p.Allow), NamedEmbedding: p.EmbedProvider != ""}
 		if p.ID == "opencode-go" {
 			preset.Upstream, preset.Auth = "", Auth{}
 			preset.Rules = []PresetRule{

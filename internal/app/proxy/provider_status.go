@@ -204,6 +204,8 @@ func routeServes(r Route, family string) []string {
 		keys[root+".base_url"] = true
 		keys[root+".api_key"] = true
 		keys["classify: "+selector] = true
+	} else if p.EmbedProvider != "" {
+		keys["embed: "+r.Provider] = true
 	} else if r.Provider == proxyprofile.CanonicalParent(p.ID) {
 		for _, b := range p.Bindings {
 			if b.Root != "" {

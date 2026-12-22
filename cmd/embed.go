@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/embedding"
 	"github.com/term-llm/term-llm/internal/input"
 )
@@ -57,7 +58,7 @@ Examples:
 }
 
 func init() {
-	embedCmd.Flags().StringVarP(&embedProvider, "provider", "p", "", "Override embedding provider (gemini, openai, chatgpt, venice, jina, voyage, ollama), optionally with model (e.g., venice:text-embedding-qwen3-8b)")
+	embedCmd.Flags().StringVarP(&embedProvider, "provider", "p", "", "Override embedding provider (gemini, openai, chatgpt, venice, jina, voyage, ollama, or an embed.providers name), optionally with model (e.g., venice:text-embedding-qwen3-8b)")
 	embedCmd.Flags().StringArrayVarP(&embedFiles, "file", "f", nil, "Input file(s) to embed (can be specified multiple times)")
 	embedCmd.Flags().StringVarP(&embedOutput, "output", "o", "", "Write output to file instead of stdout")
 	embedCmd.Flags().StringVar(&embedFormat, "format", "json", "Output format: json, array, plain")
@@ -87,13 +88,11 @@ func init() {
 
 // EmbedProviderFlagCompletion handles --provider flag completion for embed commands
 func EmbedProviderFlagCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	providers := []string{"gemini", "openai", "jina", "voyage", "ollama"}
-	var completions []string
-	for _, p := range providers {
-		if strings.HasPrefix(p, toComplete) {
-			completions = append(completions, p)
-		}
+	cfg, _ := loadConfig()
+	if cfg == nil {
+		cfg = &config.Config{}
 	}
+	completions := filterPrefix(cfg.Embed.ProviderNames(), toComplete)
 
 	if !strings.Contains(toComplete, ":") {
 		return completions, cobra.ShellCompDirectiveNoFileComp | cobra.ShellCompDirectiveNoSpace

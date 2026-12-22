@@ -498,7 +498,7 @@ export function relayForm(
   const form = el(
     'form',
     grid(
-      field('Relay name', name, 'The provider name is fixed after creation.'),
+      field('Relay name', name, route ? 'To change this, rename the provider under Settings.' : ''),
       ...(route ? [] : [field('Label (optional)', label)]),
     ),
     grid(

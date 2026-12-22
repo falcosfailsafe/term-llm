@@ -25,12 +25,13 @@ import { providerRouteAction } from './provider-onboarding';
 import { providerAccess } from './provider-access';
 import { createProviderConfigSection } from './provider-config';
 import { activateProviderTab, providerTabs, setTabTone, type ProviderTab } from './provider-tabs';
+import { requireProviderName, slugPattern } from './provider-name';
 import { providerTestPanel } from './provider-test';
 import { routeForm } from './route-form';
 import { relayForm } from './relay-form';
 import { relayPreview } from './relay-preview';
 import { missingCompanions } from './route-companions';
-import { matchRoutePreset } from './route-presets';
+import { embeddingModelHint, matchRoutePreset } from './route-presets';
 import { routeSummary } from './route-summary';
 import { routeNeedsSecret, routeRules } from './route-rules';
 
@@ -420,6 +421,69 @@ export function providerDetail(group: ProviderGroup, deps: ProviderDetailDeps): 
   }
 
   // ------------------------------------------------------------- settings
+  function modelForm(): HTMLElement {
+    const model = input(group.config?.model ?? '');
+    model.required = true;
+    const form = el('form', field('Embedding model', model, embeddingModelHint));
+    form.className = 'provider-label-form';
+    submit(
+      form,
+      componentContext(),
+      async () => {
+        const value = model.value.trim();
+        if (!value) throw new Error('Enter the embedding model.');
+        // A JSON string is also a valid quoted YAML scalar.
+        await api.updateProviderConfig(
+          state.revision,
+          group.id,
+          `model: ${JSON.stringify(value)}\n`,
+        );
+        await context.refresh(`route:${group.routes[0].name}`);
+        context.announce(`Saved embedding model for ${group.id}.`);
+      },
+      'Save model',
+    );
+    return form;
+  }
+
+  function nameForm(): HTMLElement {
+    const name = input(group.id);
+    name.required = true;
+    name.pattern = slugPattern;
+    name.maxLength = 64;
+    const vectors = named ? ' Clients rebuild stored memory vectors under the new name.' : '';
+    const form = el(
+      'form',
+      field(
+        'Rename provider',
+        name,
+        `Clients keep their access and URL. Update any client that selects this provider by name.${vectors}`,
+      ),
+    );
+    form.className = 'provider-label-form';
+    submit(
+      form,
+      componentContext(),
+      async () => {
+        const next = name.value.trim();
+        if (next === group.id) throw new Error('Enter a different name.');
+        requireProviderName(next, state);
+        await api.renameProvider(state.revision, group.id, next);
+        // Routes named after the provider are renamed with it.
+        const route = group.routes[0].name;
+        const follows = route === group.id || route.startsWith(`${group.id}-`);
+        await context.refresh(`route:${follows ? next + route.slice(group.id.length) : route}`);
+        context.announce(`Renamed provider ${group.id} to ${next}.`);
+      },
+      'Rename',
+    );
+    return form;
+  }
+
+  const named = routes.some(({ preset }) => preset?.named_embedding);
+  // Search, media and Jina or Voyage embeddings must keep their built-in names.
+  const renamable = named || ['inference', 'classification', 'relay'].includes(group.family);
+
   function settingsPanel(): HTMLElement {
     const label = input(group.label);
     const labelForm = el(
@@ -427,7 +491,7 @@ export function providerDetail(group: ProviderGroup, deps: ProviderDetailDeps): 
       field(
         'Provider label',
         label,
-        `Describes the provider beside its name, ${group.id}, which is fixed and is what lists show.`,
+        `Describes the provider beside its name, ${group.id}, which is what lists show.`,
       ),
     );
     labelForm.className = 'provider-label-form';
@@ -469,7 +533,8 @@ export function providerDetail(group: ProviderGroup, deps: ProviderDetailDeps): 
     remove.setAttribute('aria-label', `Delete provider ${providerName(group)}`);
     const danger = el('div', el('p', deleteSummary(group, state)), remove);
     danger.className = 'provider-danger-zone';
-    const labelSection = el('div', labelForm);
+    const labelSection = el('div', ...(renamable ? [nameForm()] : []), labelForm);
+    if (named) labelSection.append(modelForm());
     labelSection.className = 'provider-section';
     return el('div', labelSection, danger);
   }

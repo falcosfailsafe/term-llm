@@ -61,21 +61,18 @@ func (s *Service) clientProviders(w http.ResponseWriter, caller Caller, caps map
 	for _, id := range slices.Sorted(maps.Keys(byProvider)) {
 		p := c.Providers[id]
 		primary := primaryProfile(id, groups[id])
-		family := providerFamily(p, primary)
-		// Older clients reject the entire catalog if a classifier ID differs from its profile.
-		if family == "classification" && (!caps[proxyprofile.ClassificationDiscoveryCapability] ||
-			id != primary.ID && !caps[proxyprofile.ClassificationNamesCapability]) {
+		if !primary.DiscoverableBy(id, caps) {
 			continue
 		}
 		routes := byProvider[id]
-		providers = append(providers, clientProviderInfo{id, family, routes, p.Client.AdvertisedFor(caps)})
+		providers = append(providers, clientProviderInfo{id, providerFamily(p, primary), routes, p.Client.AdvertisedFor(caps)})
 		for _, r := range routes {
 			granted[r.Name] = id
 		}
 	}
 	defaults := make(map[string]clientProviderDefault)
 	for slot, name := range c.Defaults {
-		if provider, ok := granted[name]; ok && (slot != "classify" || caps[proxyprofile.ClassificationDefaultCapability]) {
+		if provider, ok := granted[name]; ok && proxyprofile.DefaultDiscoverableBy(slot, caps) {
 			defaults[slot] = clientProviderDefault{provider, name}
 		}
 	}

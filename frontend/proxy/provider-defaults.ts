@@ -13,6 +13,7 @@ const slots: [ProxyDefaultSlot, string][] = [
   ['audio', 'Audio'],
   ['music', 'Music'],
   ['transcription', 'Transcription'],
+  ['embed', 'Embeddings'],
   ['classify', 'Classification'],
 ];
 
@@ -91,7 +92,7 @@ export function clientDefaults(
     'div',
     el(
       'p',
-      'A default applies only when the client can use its route and has not set its own provider.',
+      'A default applies only when the client can use its route and has not set its own provider. After the Embeddings default changes, clients must rebuild stored vectors.',
     ),
     form,
   );

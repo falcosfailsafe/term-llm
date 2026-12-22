@@ -175,6 +175,8 @@ export interface ProxyPreset {
   allow?: string[];
   /** Sibling presets created alongside this one under their own fixed names. */
   companions?: string[];
+  /** Takes any provider name and needs the embedding model clients should use. */
+  named_embedding?: boolean;
 }
 export interface ProxyAccount {
   name: string;
@@ -351,7 +353,7 @@ export type ProxyProviderFamily =
   'inference' | 'classification' | 'mcp' | 'search' | 'media' | 'embeddings' | 'relay';
 export type ProxyProviderStatus = 'green' | 'orange' | 'red' | 'grey';
 export type ProxyDefaultSlot =
-  'search' | 'fetch' | 'image' | 'audio' | 'music' | 'transcription' | 'classify';
+  'search' | 'fetch' | 'image' | 'audio' | 'music' | 'transcription' | 'embed' | 'classify';
 export type ProxyDefaults = Partial<Record<ProxyDefaultSlot, string>>;
 
 export interface ProxyStoredProvider {
@@ -364,6 +366,7 @@ interface ProxyPresetProviderCreate {
   name: string;
   label?: string;
   preset: string;
+  model?: string;
   routes?: (Pick<ProxyRoute, 'name' | 'profile'> &
     Partial<
       Pick<ProxyRoute, 'local_prefix' | 'upstream' | 'account' | 'allow_insecure_http' | 'enabled'>
@@ -1106,6 +1109,13 @@ export class ProxyClient {
   }
   createProvider(revision: number, input: ProxyProviderCreate): Promise<{ revision: number }> {
     return this.request('providers', 'POST', { revision, ...input });
+  }
+  /** Client approvals, defaults and price cards follow the provider's new name. */
+  renameProvider(revision: number, name: string, newName: string): Promise<{ revision: number }> {
+    return this.request(`providers/${encodeURIComponent(name)}`, 'PUT', {
+      revision,
+      name: newName,
+    });
   }
   renameProviderLabel(
     revision: number,

@@ -181,7 +181,7 @@ type TranscriptionElevenLabsConfig struct {
 // EmbedConfig configures text embedding generation
 type EmbedConfig struct {
 	Venice    EmbedVeniceConfig  `mapstructure:"venice"`
-	Provider  string             `mapstructure:"provider"`   // default embedding provider: gemini, openai, chatgpt, venice, jina, voyage, ollama
+	Provider  string             `mapstructure:"provider"`   // default embedding provider: gemini, openai, chatgpt, venice, jina, voyage, ollama, or a name from providers
 	BatchSize int                `mapstructure:"batch_size"` // document embedding batch size; default 32
 	OpenAI    EmbedOpenAIConfig  `mapstructure:"openai"`
 	ChatGPT   EmbedChatGPTConfig `mapstructure:"chatgpt"`
@@ -189,6 +189,9 @@ type EmbedConfig struct {
 	Jina      EmbedJinaConfig    `mapstructure:"jina"`
 	Voyage    EmbedVoyageConfig  `mapstructure:"voyage"`
 	Ollama    EmbedOllamaConfig  `mapstructure:"ollama"`
+
+	Providers     map[string]EmbedProviderConfig `mapstructure:"providers"` // named OpenAI-compatible servers
+	proxyBindings map[string]embedProxyBinding
 }
 
 // EmbedVeniceConfig overrides the Venice embedding connection.

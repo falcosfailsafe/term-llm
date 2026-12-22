@@ -19,7 +19,7 @@ import {
   type UIContext,
 } from './dom';
 import { requireProviderName, slugPattern } from './provider-name';
-import { presetUpstreamHint } from './route-presets';
+import { embeddingModelHint, presetUpstreamHint } from './route-presets';
 import { isStructuredSecret } from './security';
 
 export function providerForm(
@@ -33,7 +33,8 @@ export function providerForm(
   name.required = true;
   name.pattern = slugPattern;
   name.maxLength = 64;
-  name.readOnly = preset.family !== 'inference' && preset.family !== 'classification';
+  name.readOnly =
+    preset.family !== 'inference' && preset.family !== 'classification' && !preset.named_embedding;
   const label = input(preset.label);
   const form = el(
     'form',
@@ -42,7 +43,7 @@ export function providerForm(
       name,
       name.readOnly
         ? 'Clients use this fixed provider name.'
-        : 'This is the name clients discover. It cannot be renamed.',
+        : 'This is the name clients discover.',
     ),
     field('Label', label),
   );
@@ -59,6 +60,11 @@ export function providerForm(
       el('ul', ...preset.rules.map((rule) => el('li', `${rule.path_prefix} → ${rule.upstream}`))),
     );
   }
+  const model = input('');
+  if (preset.named_embedding) {
+    model.required = true;
+    form.append(field('Embedding model', model, embeddingModelHint));
+  }
   const kind = preset.account_kind;
   const account = select([
     ['', 'Choose account'],
@@ -69,7 +75,7 @@ export function providerForm(
         `${candidate.name} · ${accountStateLabel(candidate)}`,
       ]),
   ]);
-  const optionalKey = ['vllm', 'openai-compatible'].includes(preset.id);
+  const optionalKey = ['vllm', 'openai-compatible'].includes(preset.id) || !!preset.named_embedding;
   const usesKey = !kind && (!!preset.auth.header || !!preset.rules?.length);
   const value = input('', 'password');
   const source = select(
@@ -137,6 +143,10 @@ export function providerForm(
       label: label.value.trim(),
       preset: preset.id,
     };
+    if (preset.named_embedding) {
+      if (!model.value.trim()) throw new Error('Enter the embedding model.');
+      request.model = model.value.trim();
+    }
     if (
       kind &&
       !state.accounts?.some(

@@ -258,11 +258,7 @@ func printAnnotatedConfigFiltered(out io.Writer, defaults map[string]any, rawKey
 
 	var keys []renderKey
 	specs := config.ConfigKeySpecs()
-	classifyNames := config.ClassifyConfig{}.ProviderNames()
-	if cfg != nil {
-		classifyNames = cfg.Classify.ProviderNames()
-	}
-	specs = append(specs, config.ClassifyKeySpecs(classifyNames)...)
+	specs = append(specs, config.NamedProviderKeySpecs(cfg)...)
 	for _, spec := range specs {
 		if !spec.ShowInConfig || (resetTemplate && !spec.ResetTemplate) {
 			continue
@@ -1104,7 +1100,7 @@ func configKeyCompletions(toComplete string) []string {
 	keySet := make(map[string]bool)
 	specs := config.ConfigKeySpecs()
 	if cfg != nil {
-		specs = append(specs, config.ClassifyKeySpecs(cfg.Classify.ProviderNames())...)
+		specs = append(specs, config.NamedProviderKeySpecs(cfg)...)
 	}
 	for _, spec := range specs {
 		keySet[spec.Path] = true
@@ -1317,6 +1313,9 @@ func capabilityConfigValueCompletions(cfg *config.Config, key, toComplete string
 	}
 	if strings.HasPrefix(key, "classify.providers.") && strings.HasSuffix(key, ".type") {
 		return filterPrefix(config.ClassifyProviderTypes(), toComplete)
+	}
+	if key == "embed.provider" {
+		return filterPrefix(cfg.Embed.ProviderNames(), toComplete)
 	}
 
 	// Image model completions. Venice distinguishes generation from editing.

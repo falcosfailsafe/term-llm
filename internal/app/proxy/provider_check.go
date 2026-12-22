@@ -98,6 +98,7 @@ func (s *Service) checkProvider(r *http.Request, snap *snapshot, name string, in
 	if !s.routePolicyAllows(ar, probe.Method, "/"+probe.Path) {
 		return providercheck.PolicyDenied(ar.Name)
 	}
+	probe = probe.WithClient(snap.config.Providers[name].Client)
 	probe.Input = in.Input
 	var custody *accountTransport
 	var transport http.RoundTripper = s.transport

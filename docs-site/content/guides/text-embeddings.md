@@ -105,7 +105,7 @@ term-llm embed -f doc.txt --task-type RETRIEVAL_DOCUMENT -p gemini
 term-llm embed "search query" --task-type RETRIEVAL_QUERY -p ollama:qwen3-embedding:4b
 ```
 
-For Qwen3 embedding models served by Ollama, `RETRIEVAL_QUERY` automatically adds Qwen's recommended retrieval instruction while document text remains unchanged.
+For Qwen3 embedding models served by Ollama, Venice or a [named server](#self-hosted-and-other-openai-compatible-servers), `RETRIEVAL_QUERY` automatically adds Qwen's recommended retrieval instruction while document text remains unchanged.
 
 ### Embedding Providers
 
@@ -118,6 +118,7 @@ For Qwen3 embedding models served by Ollama, `RETRIEVAL_QUERY` automatically add
 | [Jina AI](https://jina.ai/embeddings/) | `jina-embeddings-v3` | 1024 (customizable) | `JINA_API_KEY` | Provider plan/limits |
 | [Voyage AI](https://voyageai.com) | `voyage-3.5` | 1024 (256–2048) | `VOYAGE_API_KEY` | Provider plan/limits |
 | Ollama | `nomic-embed-text` | 768 | — | Local |
+| [Named server](#self-hosted-and-other-openai-compatible-servers) | your `model` | Model-dependent | `embed.providers.<name>.api_key` (optional) | Your server |
 
 Embedding providers normally use their own credentials, separate from text and image providers. ChatGPT and Venice are exceptions: `chatgpt:<model>` reuses the existing ChatGPT/Codex OAuth login, while `venice:<model>` reuses `providers.venice`. Select either explicitly with `-p` or `embed.provider`; automatic detection remains limited to configured Gemini and OpenAI API keys.
 
@@ -134,6 +135,31 @@ embed:
 For hosted embeddings, check the provider’s current pricing, account access, and quotas before sending a batch. Introductory free allowances and available model IDs can change; term-llm does not include a hosted token allowance.
 
 For local Ollama embeddings, download the embedding model first and use its local model ID. Chat and embedding models are not interchangeable simply because they come from the same provider.
+
+### Self-hosted and other OpenAI-compatible servers
+
+Give any server with an OpenAI-style `POST /embeddings` endpoint, such as Hugging Face TEI, vLLM or LiteLLM, a name under `embed.providers`:
+
+```yaml
+embed:
+  provider: tei
+  providers:
+    tei:
+      type: openai_compatible
+      base_url: https://tei.example.com/v1
+      api_key: ${TEI_API_KEY}
+      model: Qwen/Qwen3-Embedding-8B
+```
+
+- `base_url` is required. Leave off `/embeddings`. `srv://` and the other [deferred forms](/guides/secret-management/) work here and in `api_key`.
+- `model` is required unless you select one with `tei:<model>`.
+- `api_key` and `headers` are optional. There is no environment fallback for the key.
+- `type` defaults to `openai_compatible`, the only supported type.
+- Names of built-in providers such as `openai` are reserved.
+
+These entries never appear as chat providers. To share one server without handing out its key, add it to the [credential proxy](/guides/credential-proxy/#embeddings-servers).
+
+Vectors from different models cannot be compared. After you change the provider or model, `term-llm memory mine` embeds existing memory fragments again.
 
 ## When to use it
 

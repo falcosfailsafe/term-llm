@@ -69,6 +69,9 @@ func NewEmbeddingProvider(cfg *config.Config, providerOverride string) (Embeddin
 
 	// Parse provider:model syntax
 	provider, model := parseProviderModel(providerStr)
+	if model == "" {
+		model = cfg.Embed.ModelFor(provider)
+	}
 
 	switch provider {
 	case "openai":
@@ -179,7 +182,7 @@ func NewEmbeddingProvider(cfg *config.Config, providerOverride string) (Embeddin
 		return p, nil
 
 	default:
-		return nil, fmt.Errorf("unknown embedding provider: %s (valid: gemini, openai, chatgpt, venice, jina, voyage, ollama)", provider)
+		return newNamedProvider(cfg, provider, model)
 	}
 }
 

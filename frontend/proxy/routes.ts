@@ -39,6 +39,17 @@ interface ProviderPreferences {
 const preferences = new WeakMap<UIContext, ProviderPreferences>();
 const DETAIL_ID = 'provider-detail';
 
+/** Providers-only query parameter; other tabs drop it. */
+export const providerQueryKey = 'provider';
+
+/** Mirror the selection into the current history entry without adding navigation steps. */
+function writeProviderURL(id?: string): void {
+  const url = new URL(window.location.href);
+  if (id) url.searchParams.set(providerQueryKey, id);
+  else url.searchParams.delete(providerQueryKey);
+  if (url.href !== window.location.href) window.history.replaceState(window.history.state, '', url);
+}
+
 interface FocusTarget {
   group: ProviderGroup;
   tab?: string;
@@ -77,6 +88,7 @@ export function routesView(
   api: ProxyClient,
   context: UIContext,
   focusKey?: string,
+  onURLChange?: () => void,
 ): HTMLElement {
   reconcileClientConfigStore(context, state);
   const readonly = state.mode === 'file';
@@ -86,6 +98,9 @@ export function routesView(
   const prefs = existingPrefs ?? { tab: 'access', filter: '' };
   preferences.set(context, prefs);
   const previous = prefs.selected;
+  // The URL wins so reloads, Back and shared links reopen the same provider.
+  const linked = new URL(window.location.href).searchParams.get(providerQueryKey);
+  if (groups.some((group) => group.id === linked)) prefs.selected = linked ?? undefined;
   // Only the refresh that renders this view can move the selection, so a plain
   // Refresh (no key) or an unrelated save never jumps to another provider.
   const target = focusedProvider(groups, state, focusKey);
@@ -103,7 +118,12 @@ export function routesView(
   );
   const selectedGroup =
     groups.find((group) => group.id === prefs.selected) ?? ordered[0] ?? groups[0];
-  prefs.selected = selectedGroup?.id;
+  const select = (id?: string) => {
+    prefs.selected = id;
+    writeProviderURL(id);
+    onURLChange?.();
+  };
+  select(selectedGroup?.id);
   if (!existingPrefs && !target?.tab && selectedGroup?.mcp) {
     prefs.tab = 'connection';
   }
@@ -194,7 +214,7 @@ export function routesView(
 
   const showConnection = (id?: string) => {
     if (id && !composing && !blocked() && groups.some((g) => g.mcp?.id === id)) {
-      prefs.selected = id;
+      select(id);
       prefs.tab = 'connection';
       syncSidebarSelection?.(id);
       rerenderDetail?.();
@@ -498,7 +518,7 @@ export function routesView(
       onSelect(id) {
         if (blocked() || !reviewLeaveAllowed(id)) return false;
         editor.close();
-        prefs.selected = id;
+        select(id);
         syncSidebarSelection?.(id);
         renderDetail();
         // Stacked on narrow screens, the detail sits below the list: move there.

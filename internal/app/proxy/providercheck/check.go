@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/term-llm/term-llm/internal/llm/providers/responsesproviders"
+	"github.com/term-llm/term-llm/internal/proxyprofile"
 )
 
 const (
@@ -83,12 +84,21 @@ func ForProfile(profile string) (Probe, bool) {
 		return Probe{Method: http.MethodPost, Path: "decisions", Kind: KindClassification, Input: defaultClassifyInput, profile: profile}, true
 	case "cloudflare-clef":
 		return Probe{Method: http.MethodPost, Path: "@cf/cloudflare/clef", Kind: KindClassification, Input: defaultClassifyInput, profile: profile}, true
-	case "voyage", "jina":
+	case "voyage", "jina", "openai-embeddings":
 		return Probe{Method: http.MethodPost, Path: "embeddings", Kind: KindEmbeddings, Input: defaultEmbedInput, profile: profile}, true
 	case "elevenlabs":
 		return Probe{Method: http.MethodGet, Path: "v2/voices", Kind: KindVoices, profile: profile}, true
 	}
 	return Probe{}, false
+}
+
+// WithClient applies the client setting an embeddings probe depends on: these
+// servers have no default model of their own.
+func (p Probe) WithClient(client *proxyprofile.ClientProviderConfig) Probe {
+	if p.Kind == KindEmbeddings && client != nil {
+		p.model = client.Model
+	}
+	return p
 }
 
 // Result is the whole browser-visible outcome. It never carries upstream

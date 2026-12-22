@@ -17,6 +17,7 @@ type Create struct {
 	Name     string       `json:"name"`
 	Label    string       `json:"label"`
 	Preset   string       `json:"preset"`
+	Model    string       `json:"model,omitempty"` // Embedding model advertised to clients.
 	Routes   []RouteInput `json:"routes"`
 	Value    string       `json:"value,omitempty"`
 	Secret   string       `json:"secret,omitempty"`
@@ -38,8 +39,14 @@ func (c *Plan) Add(in Create, presets Presets) error {
 		if !ok {
 			return errors.New("Unknown provider preset")
 		}
-		if preset.Family == "classification" && proxyprofile.ReservedClassifierName(in.Name, preset.ID) {
-			return errors.New("Classifier name is reserved by a built-in integration; choose another name")
+		if (preset.Family == "classification" || preset.NamedEmbedding) && proxyprofile.ReservedAlias(in.Name, preset.ID) {
+			return errors.New("Provider name is reserved by a built-in integration; choose another name")
+		}
+		if preset.NamedEmbedding != (strings.TrimSpace(in.Model) != "") {
+			if preset.NamedEmbedding {
+				return errors.New("Enter the embedding model that clients should use")
+			}
+			return errors.New("This preset does not take an embedding model")
 		}
 		return c.addPresetProvider(in, preset, presets)
 	}
@@ -97,7 +104,7 @@ func (c *Plan) addPresetProvider(in Create, preset Preset, presets Presets) erro
 			return errors.New("All provider routes must use the same account")
 		}
 		account = choice.Account
-		if usesKey && in.Secret == "" && p.ID != "vllm" && p.ID != "openai-compatible" {
+		if usesKey && in.Secret == "" && p.ID != "vllm" && p.ID != "openai-compatible" && !p.NamedEmbedding {
 			return errors.New("This preset requires a secret")
 		}
 		r := p.NewRoute(in.Name, choice.Name, in.Secret)
@@ -117,8 +124,30 @@ func (c *Plan) addPresetProvider(in Create, preset Preset, presets Presets) erro
 	if c.Providers == nil {
 		c.Providers = make(map[string]Provider)
 	}
-	c.Providers[in.Name] = Provider{Label: cmp.Or(strings.TrimSpace(in.Label), preset.Label)}
+	p := Provider{Label: cmp.Or(strings.TrimSpace(in.Label), preset.Label)}
+	if preset.NamedEmbedding {
+		p.Client = &proxyprofile.ClientProviderConfig{Model: strings.TrimSpace(in.Model)}
+	}
+	c.Providers[in.Name] = p
 	return nil
+}
+
+// Prune deletes, in place, the providers and defaults left without a route by
+// removing some of the previous routes.
+func (c Plan) Prune(defaults map[string]string, previous []Route) {
+	remaining := Group(c.Routes)
+	names := make(map[string]bool, len(c.Routes))
+	for _, route := range c.Routes {
+		names[route.Name] = true
+	}
+	for _, old := range previous {
+		if len(remaining[old.Provider]) == 0 {
+			delete(c.Providers, old.Provider)
+		}
+		if !names[old.Name] {
+			maps.DeleteFunc(defaults, func(_, name string) bool { return name == old.Name })
+		}
+	}
 }
 
 func SecretReferences(routes []Route) map[string][]string {

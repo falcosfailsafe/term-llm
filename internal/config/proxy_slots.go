@@ -14,6 +14,7 @@ func (c *Config) resolveProxySlots(file *fileSettings, defaults map[string]proxy
 		{"audio", "audio.provider", DefaultAudioProvider, &c.Audio.Provider},
 		{"music", "music.provider", DefaultMusicProvider, &c.Music.Provider},
 		{"classify", "classify.default_provider", ClassifyProviderTypeSafe, &c.Classify.DefaultProvider},
+		{"embed", "embed.provider", "", &c.Embed.Provider},
 		{"transcription", "transcription.provider", DefaultTranscriptionProvider, &c.Transcription.Provider},
 	} {
 		if file != nil && file.has(slot.key) || file == nil && *slot.selector != "" && *slot.selector != slot.builtin {

@@ -58,6 +58,8 @@ export function termLLMConfigSection(
     heading?: 'h3' | 'h4';
     getToken?: () => string;
     onTokenFallback?: () => void;
+    /** The proxy's default embeddings route, if any. */
+    embedDefault?: string;
   } = {},
 ): HTMLElement | undefined {
   const ids = [
@@ -132,6 +134,26 @@ export function termLLMConfigSection(
 
   const section = el('div', head, hint, pre);
   section.className = 'config-snippet';
+
+  // Approval alone never switches a client's embedding model, so say how to
+  // opt in unless the proxy default already does.
+  const embedders = groups
+    .filter((group) =>
+      group.routes.some(
+        (route) => route.profile === 'openai-embeddings' && route.name !== options.embedDefault,
+      ),
+    )
+    .map((group) => group.id);
+  if (embedders.length) {
+    const note = el(
+      'p',
+      `To use ${embedders.join(' or ')} for embeddings, choose it under Client defaults or set `,
+      el('code', `embed.provider: ${embedders[0]}`),
+      '.',
+    );
+    note.className = 'config-snippet-note';
+    section.append(note);
+  }
 
   const approvedSet = new Set(ids);
   const seenVision = new Set<string>();

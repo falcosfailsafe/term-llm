@@ -117,7 +117,9 @@ func embedOpenAICompatible(ctx context.Context, call openAICompatibleEmbedCall) 
 	if err != nil {
 		return nil, fmt.Errorf("create %s embedding request: %w", call.label, err)
 	}
-	httpReq.Header.Set("Authorization", "Bearer "+call.apiKey)
+	if call.apiKey != "" {
+		httpReq.Header.Set("Authorization", "Bearer "+call.apiKey)
+	}
 	httpReq.Header.Set("Content-Type", "application/json")
 
 	client := call.client

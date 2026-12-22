@@ -1,10 +1,4 @@
-import {
-  fireEvent,
-  getByLabelText,
-  getByRole,
-  queryByLabelText,
-  waitFor,
-} from '@testing-library/preact';
+import { fireEvent, getByLabelText, getByRole, waitFor } from '@testing-library/preact';
 import { expect, it, vi } from 'vitest';
 import { ProxyClient, type ProxyAdminRoute, type ProxyState } from '../src/api/proxy-client';
 import { clientDefaults } from './provider-defaults';
@@ -41,6 +35,7 @@ const state: ProxyState = {
     route('jina', 'jina-reader', ['fetch: jina']),
     route('openai-copy', 'openai-copy', ['providers.openai-copy.base_url']),
     route('openai', 'openai', ['image: openai', 'embed: openai']),
+    route('tei', 'tei', ['embed: tei']),
     route('typesafe', 'typesafe', ['classify: typesafe']),
   ],
 };
@@ -67,7 +62,7 @@ it('replaces the defaults map using route names, including cross-family fetch', 
   fireEvent.click(edit);
   expect(edit).toHaveAttribute('aria-expanded', 'true');
   expect(getByRole(view, 'group', { name: 'Edit client defaults' })).toBeVisible();
-  expect(view.querySelectorAll('select')).toHaveLength(7);
+  expect(view.querySelectorAll('select')).toHaveLength(8);
   const search = getByLabelText(view, 'Search') as HTMLSelectElement;
   const fetchSelect = getByLabelText(view, 'Fetch') as HTMLSelectElement;
   const classifySelect = getByLabelText(view, 'Classification') as HTMLSelectElement;
@@ -76,9 +71,11 @@ it('replaces the defaults map using route names, including cross-family fetch', 
   expect(fetchSelect.options[2].text).toBe('jina');
   expect(classifySelect.options[1].text).toBe('typesafe');
   expect(getByLabelText(view, 'Image').querySelector('option[value="openai-copy"]')).toBeNull();
-  expect(queryByLabelText(view, 'Embed')).toBeNull();
+  const embedSelect = getByLabelText(view, 'Embeddings') as HTMLSelectElement;
+  expect([...embedSelect.options].map((option) => option.text)).toEqual(['None', 'openai', 'tei']);
   fireEvent.change(search, { target: { value: '' } });
   fireEvent.change(fetchSelect, { target: { value: 'jina-reader' } });
+  fireEvent.change(embedSelect, { target: { value: 'tei' } });
   fireEvent.change(classifySelect, { target: { value: 'typesafe' } });
   fireEvent.submit(getByRole(view, 'button', { name: 'Save' }).closest('form')!);
   await waitFor(() =>
@@ -88,7 +85,7 @@ it('replaces the defaults map using route names, including cross-family fetch', 
         method: 'PUT',
         body: JSON.stringify({
           revision: 12,
-          defaults: { fetch: 'jina-reader', classify: 'typesafe' },
+          defaults: { fetch: 'jina-reader', embed: 'tei', classify: 'typesafe' },
         }),
       }),
     ),

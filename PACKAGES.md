@@ -53,6 +53,7 @@ One line per root-module package, generated from package doc comments by `make d
 - `internal/app/proxy/providercheck` — runs bounded, profile-specific connection tests against compiled proxy destinations.
 - `internal/app/proxy/providerhealth` — tracks passive runtime health and manual test results for proxy providers.
 - `internal/app/proxy/providerplan` — builds and validates candidate proxy provider routes without activating them.
+- `internal/app/proxy/providerrename` — renames a stored proxy provider while keeping its client approvals, defaults and price cards.
 - `internal/app/proxy/requesthistory` — builds indexed query predicates for proxy request history.
 - `internal/app/proxy/requestmeta` — passively observes bounded, allowlisted HTTP inference settings.
 - `internal/app/proxy/routeconfig` — decodes proxy configuration and plans non-destructive YAML imports.

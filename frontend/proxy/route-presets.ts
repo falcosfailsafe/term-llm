@@ -22,8 +22,13 @@ const relayChoice: ProxyPreset = {
 
 const featured = ['claude-bin', 'chatgpt'];
 
+export const embeddingModelHint =
+  'Clients use this model unless they set their own. Changing it later means stored vectors must be rebuilt.';
+
 /** A blank profile has no default endpoint, so the operator must supply the root. */
 export function presetUpstreamHint(preset: ProxyPreset): string {
+  if (preset.named_embedding)
+    return 'Include the version prefix, such as https://tei.example.com/v1, but not /embeddings. srv:// URLs work too.';
   if (preset.family !== 'classification' || preset.upstream) return '';
   return 'Enter the full Workers AI run root (ending in /ai/run) or AI Gateway Workers AI root (ending in /workers-ai), with the account and gateway IDs filled in. Do not append the model path.';
 }
@@ -51,6 +56,7 @@ const hints: Record<string, string> = {
   mistral: 'Transcription',
   jina: 'Embeddings',
   voyage: 'Embeddings',
+  'openai-embeddings': 'TEI, vLLM or LiteLLM',
   typesafe: 'Jev classification',
   'openai-decisions': 'Separate from OpenAI chat',
   'cloudflare-clef': 'Workers AI or Gateway root',
@@ -69,6 +75,7 @@ const marks: Record<string, string> = {
   openrouter: 'OR',
   gemini: 'GE',
   'openai-compatible': '{}',
+  'openai-embeddings': '{}',
   elevenlabs: '11',
   typesafe: 'TS',
   'openai-decisions': 'OD',

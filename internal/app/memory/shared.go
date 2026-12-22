@@ -169,32 +169,19 @@ func parseEmbeddingProviderModel(spec string) (provider, model string) {
 }
 
 func defaultEmbeddingModel(cfg *config.Config, provider string) string {
-	provider = strings.ToLower(strings.TrimSpace(provider))
+	if model := cfg.Embed.ModelFor(provider); model != "" {
+		return model
+	}
 	switch provider {
 	case "gemini":
-		if strings.TrimSpace(cfg.Embed.Gemini.Model) != "" {
-			return strings.TrimSpace(cfg.Embed.Gemini.Model)
-		}
 		return config.DefaultEmbedGeminiModel
 	case "openai":
-		if strings.TrimSpace(cfg.Embed.OpenAI.Model) != "" {
-			return strings.TrimSpace(cfg.Embed.OpenAI.Model)
-		}
 		return config.DefaultEmbedOpenAIModel
 	case "jina":
-		if strings.TrimSpace(cfg.Embed.Jina.Model) != "" {
-			return strings.TrimSpace(cfg.Embed.Jina.Model)
-		}
 		return config.DefaultEmbedJinaModel
 	case "voyage":
-		if strings.TrimSpace(cfg.Embed.Voyage.Model) != "" {
-			return strings.TrimSpace(cfg.Embed.Voyage.Model)
-		}
 		return config.DefaultEmbedVoyageModel
 	case "ollama":
-		if strings.TrimSpace(cfg.Embed.Ollama.Model) != "" {
-			return strings.TrimSpace(cfg.Embed.Ollama.Model)
-		}
 		return config.DefaultEmbedOllamaModel
 	default:
 		return ""

@@ -90,6 +90,7 @@ func TestEveryProbeIsRelativeAndMatchesProfilePolicy(t *testing.T) {
 		"cloudflare-clef":   KindClassification,
 		"voyage":            KindEmbeddings,
 		"jina":              KindEmbeddings,
+		"openai-embeddings": KindEmbeddings,
 		"elevenlabs":        KindVoices,
 	}
 
@@ -626,12 +627,16 @@ func TestEmbeddingsProbes(t *testing.T) {
 	}{
 		{"voyage", "https://api.voyageai.test/v1", config.DefaultEmbedVoyageModel, false},
 		{"jina", "https://api.jina.test/v1", config.DefaultEmbedJinaModel, true},
+		{"openai-embeddings", "https://tei.test/v1", "Qwen/Qwen3-Embedding-8B", false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.profile, func(t *testing.T) {
 			p, ok := ForProfile(tc.profile)
 			if !ok {
 				t.Fatalf("ForProfile(%q) = false", tc.profile)
+			}
+			if tc.profile == "openai-embeddings" {
+				p = p.WithClient(&proxyprofile.ClientProviderConfig{Model: tc.wantModel})
 			}
 			target := Target{
 				Route:  tc.profile,
