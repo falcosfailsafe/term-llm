@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/term-llm/term-llm/internal/app/proxy/moneytimeline"
+	"github.com/term-llm/term-llm/internal/app/proxy/pricing"
 )
 
 // ValidateProfiling rejects diagnostics that could expose proxied credentials.
@@ -56,7 +57,7 @@ func Run(ctx context.Context, opts Options, out io.Writer) error {
 		moneytimeline.Backfill(warmCtx, filepath.Join(opts.StateDir, "proxy.db"))
 	}()
 	defer func() { stopWarmer(); <-warmed }()
-	stopPricing := s.startPricingRefresh(ctx)
+	stopPricing := pricing.StartRefresh(ctx, s.pricing)
 	defer stopPricing()
 	serving, cancel := context.WithCancel(context.Background())
 	defer cancel()

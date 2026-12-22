@@ -1,6 +1,22 @@
-import type { ProxyClient, ProxyImport, ProxyState } from '../src/api/proxy-client';
+import {
+  ProxyAPIError,
+  type ProxyClient,
+  type ProxyImport,
+  type ProxyState,
+} from '../src/api/proxy-client';
 import { adminKeysView } from './admin-keys';
-import { button, card, download, el, field, input, select, submit, type UIContext } from './dom';
+import {
+  button,
+  card,
+  dateTime,
+  download,
+  el,
+  field,
+  input,
+  select,
+  submit,
+  type UIContext,
+} from './dom';
 import { requestHeaderRulesView } from './request-header-rules';
 
 export function adminView(state: ProxyState, api: ProxyClient, context: UIContext): HTMLElement {
@@ -14,6 +30,7 @@ export function adminView(state: ProxyState, api: ProxyClient, context: UIContex
   );
   section.firstElementChild?.classList.add('page-intro');
   section.append(requestHeaderRulesView(state, api, context));
+  section.append(modelPricesView(state, api, context));
   const keys = adminKeysView(state, api, context);
   const exportButton = button('Download routes.yaml', () => {
     void context.run(async () => {
@@ -38,6 +55,38 @@ export function adminView(state: ProxyState, api: ProxyClient, context: UIContex
   }
   section.append(importView(state, api, context), keys);
   return section;
+}
+
+function modelPricesView(state: ProxyState, api: ProxyClient, context: UIContext) {
+  const updated = el('p');
+  function showUpdated() {
+    updated.textContent = `Last updated: ${dateTime(state.pricing_fetched_at)}`;
+  }
+  showUpdated();
+  const refresh = button('Refresh prices', () => {
+    void context.run(async () => {
+      try {
+        state.pricing_fetched_at = (await api.refreshPricing()).fetched_at;
+      } catch (error) {
+        if (error instanceof ProxyAPIError && error.status === 502)
+          throw new Error('Could not reach models.dev. Current prices are unchanged.', {
+            cause: error,
+          });
+        throw error;
+      }
+      showUpdated();
+      context.toast('Model prices refreshed.', 'success');
+    }, refresh);
+  });
+  return card(
+    'Model prices',
+    el(
+      'p',
+      'Prices come from models.dev every 12 hours. Refresh when a new model shows no cost. Past requests are not repriced.',
+    ),
+    updated,
+    refresh,
+  );
 }
 
 function importView(state: ProxyState, api: ProxyClient, context: UIContext) {

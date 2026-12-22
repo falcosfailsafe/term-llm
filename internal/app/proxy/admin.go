@@ -17,6 +17,7 @@ import (
 
 	"github.com/term-llm/term-llm/internal/app/proxy/adminauth"
 	"github.com/term-llm/term-llm/internal/app/proxy/exchange"
+	"github.com/term-llm/term-llm/internal/app/proxy/pricing"
 	"github.com/term-llm/term-llm/internal/app/proxy/secretbox"
 	"github.com/term-llm/term-llm/internal/serveui"
 )
@@ -244,7 +245,7 @@ func (s *Service) adminAPI(w http.ResponseWriter, r *http.Request, path string, 
 	if s.exchangeAPI(w, r, path) || s.payloadDebugAPI(w, r, path) || s.providerConfigAPI(w, r, path) {
 		return
 	}
-	if s.moneyAPI(w, r, path) || s.nativeUsageAPI(w, r, path) || s.relayPreviewAPI(w, r, path) {
+	if s.moneyAPI(w, r, path) || s.pricingAPI(w, r, path) || s.nativeUsageAPI(w, r, path) || s.relayPreviewAPI(w, r, path) {
 		return
 	}
 	switch {
@@ -421,7 +422,7 @@ func (s *Service) state(w http.ResponseWriter, sess session) {
 		fail(w, 503, "Could not read MCP providers")
 		return
 	}
-	jsonReply(w, 200, map[string]any{"mcp": mcp, "mcp_unavailable": s.mcp.Unavailable(), "has_requests": hasRequests, "has_native_usage": s.nativeUsage.HasSources(), "accounts": accounts, "money": money, "mode": mode, "auth": s.opts.Auth, "bearer": sess.bearer, "revision": s.snap.revision, "routes": routes, "providers": providers, "defaults": s.snap.config.Defaults, "strip_request_headers": s.snap.config.StripRequestHeaders, "secrets": secrets, "exchanges": s.snap.config.Exchanges, "exchange_status": s.snap.exchangeStatus(), "callers": callers, "admin_keys": adminKeys, "csrf": sess.csrf, "retention_days": s.opts.RetentionDays, "presets": routePresets})
+	jsonReply(w, 200, map[string]any{"mcp": mcp, "mcp_unavailable": s.mcp.Unavailable(), "has_requests": hasRequests, "has_native_usage": s.nativeUsage.HasSources(), "accounts": accounts, "money": money, "pricing_fetched_at": pricing.FetchedAt(s.pricing), "mode": mode, "auth": s.opts.Auth, "bearer": sess.bearer, "revision": s.snap.revision, "routes": routes, "providers": providers, "defaults": s.snap.config.Defaults, "strip_request_headers": s.snap.config.StripRequestHeaders, "secrets": secrets, "exchanges": s.snap.config.Exchanges, "exchange_status": s.snap.exchangeStatus(), "callers": callers, "admin_keys": adminKeys, "csrf": sess.csrf, "retention_days": s.opts.RetentionDays, "presets": routePresets})
 }
 
 // The caller holds s.mu while checking and committing a config mutation.

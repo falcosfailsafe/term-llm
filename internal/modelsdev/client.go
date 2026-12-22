@@ -92,6 +92,27 @@ func (c *Client) load() error {
 // retrieval time is older than TTL. File modification times do not extend TTL.
 // A successful fetch is usable even if persistence fails (the error is returned).
 func (c *Client) Refresh(ctx context.Context) error {
+	return c.refresh(ctx, func(fetchedAt time.Time) bool {
+		age := time.Since(fetchedAt)
+		return age >= 0 && age < TTL
+	})
+}
+
+// ForceRefresh fetches even when the snapshot is within TTL. Callers that waited
+// behind another fetch share its result instead of repeating it.
+func (c *Client) ForceRefresh(ctx context.Context) error {
+	requested := time.Now()
+	return c.refresh(ctx, func(fetchedAt time.Time) bool { return fetchedAt.After(requested) })
+}
+
+// FetchedAt is the source retrieval time of the current snapshot, or zero.
+func (c *Client) FetchedAt() time.Time {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.fetchedAt
+}
+
+func (c *Client) refresh(ctx context.Context, isFresh func(time.Time) bool) error {
 	c.refreshMu.Lock()
 	defer c.refreshMu.Unlock()
 	c.mu.RLock()
@@ -100,10 +121,7 @@ func (c *Client) Refresh(ctx context.Context) error {
 	if !loaded {
 		_ = c.load()
 	}
-	c.mu.RLock()
-	fresh := !c.fetchedAt.IsZero() && time.Since(c.fetchedAt) >= 0 && time.Since(c.fetchedAt) < TTL
-	c.mu.RUnlock()
-	if fresh {
+	if at := c.FetchedAt(); !at.IsZero() && isFresh(at) {
 		return nil
 	}
 	catalog, err := Fetch(ctx, c.httpClient, c.Endpoint)

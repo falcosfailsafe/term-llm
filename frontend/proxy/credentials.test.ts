@@ -3,6 +3,8 @@ import {
   fireEvent,
   getByLabelText,
   getByRole,
+  getByText,
+  getByTitle,
   queryByLabelText,
   queryByRole,
   waitFor,
@@ -398,28 +400,30 @@ describe('Structured secrets management', () => {
     const write = vi.spyOn(api, 'secret').mockResolvedValue();
     await waitFor(() => expect(getByRole(root, 'heading', { name: 'analytics-sa' })).toBeVisible());
 
-    expect(root.textContent).toContain('JSON signing key');
-    expect(root.textContent).toContain('stored · used by exchange analytics-reader');
-    expect(root.textContent).toContain('PEM signing key');
+    expect(getByTitle(root, 'JSON signing key')).toHaveTextContent('JSON');
+    expect(getByRole(root, 'button', { name: 'Open exchange analytics-reader' })).toBeVisible();
+    expect(getByTitle(root, 'PEM signing key')).toHaveTextContent('PEM');
     expect(root.textContent).toContain('Read-only');
     expect(queryByRole(root, 'button', { name: 'Replace file-pem' })).toBeNull();
-    expect(queryByRole(root, 'button', { name: 'Delete secret file-pem' })).toBeNull();
+    expect(queryByRole(root, 'button', { name: 'More actions for file-pem' })).toBeNull();
 
     // Referenced by an exchange -> Delete must be disabled even when routes is null.
-    const deleteBtn = getByRole(root, 'button', { name: 'Delete secret analytics-sa' });
-    expect(deleteBtn).toBeDisabled();
-    expect(deleteBtn).toHaveAttribute(
-      'title',
-      'Remove exchange references before deleting this secret.',
-    );
+    await click(root, 'More actions for analytics-sa');
+    expect(getByRole(root, 'button', { name: 'Delete secret analytics-sa' })).toBeDisabled();
+    expect(root.textContent).toContain('In use by analytics-reader. Remove it there first.');
 
-    // Clicking Replace displays inline rotation warning and locks format.
+    // Key fields stay available on demand.
+    expect(getByText(root, 'Signing key fields')).not.toBeVisible();
+    await click(root, 'Show key fields');
+    expect(getByText(root, 'Signing key fields')).toBeVisible();
+    expect(queryByRole(root, 'button', { name: 'Delete secret analytics-sa' })).toBeNull();
+
+    // Clicking Replace displays an inline rotation warning; name and format are fixed.
     await click(root, 'Replace analytics-sa');
-    expect(root.textContent).toContain('Used by exchange analytics-reader');
     expect(root.textContent).toContain('invalidates cached access tokens');
     expect(root.textContent).toContain('fresh client approval');
-    expect(getByLabelText(root, 'Secret format')).toBeDisabled();
-    expect(getByLabelText(root, 'Secret format')).toHaveValue('json');
+    expect(queryByLabelText(root, 'Secret name')).toBeNull();
+    expect(queryByLabelText(root, 'Secret format')).toBeNull();
 
     fireEvent.change(getByLabelText(root, 'Input method'), { target: { value: 'paste' } });
     fireEvent.input(getByLabelText(root, 'Pasted secret'), { target: { value: sampleJSONSecret } });
@@ -437,12 +441,72 @@ describe('Structured secrets management', () => {
       expect(write).toHaveBeenCalledWith('analytics-sa', sampleJSONSecret, true, 'json'),
     );
 
-    // View exchanges button navigates to Exchanges tab.
-    await click(root, 'View exchanges');
+    // The usage link navigates to that exchange.
+    await click(root, 'Open exchange analytics-reader');
     await waitFor(() =>
       expect(getByRole(root, 'heading', { name: 'Credential exchanges' })).toBeVisible(),
     );
     expect(window.location.search).toBe('?tab=exchanges');
+  });
+
+  const textSecrets: ProxySecret[] = Array.from({ length: 8 }, (_, index) => ({
+    name: `key-${index}`,
+    source: 'stored',
+    routes: index ? [`route-${index}`] : null,
+  }));
+
+  it('filters by name or use without hiding the secret being replaced', async () => {
+    const { root } = setup(state({ secrets: textSecrets }));
+    await waitFor(() => expect(getByRole(root, 'heading', { name: 'key-0' })).toBeVisible());
+    const filter = getByRole(root, 'searchbox', { name: 'Filter secrets' });
+    fireEvent.input(filter, { target: { value: 'ROUTE-3' } });
+    expect(getByRole(root, 'heading', { name: 'key-3' })).toBeVisible();
+    expect(queryByRole(root, 'heading', { name: 'key-4' })).toBeNull();
+    expect(root).toHaveTextContent('1 of 8 secrets');
+
+    await click(root, 'Replace key-3');
+    const value = getByLabelText(root, 'New secret value');
+    expect(value).toHaveFocus();
+    fireEvent.input(value, { target: { value: 'typed-credential' } });
+    fireEvent.input(filter, { target: { value: 'key-4' } });
+    expect(value).toBeVisible();
+    expect(value).toHaveValue('typed-credential');
+
+    // Opening another editor closes this one and restores its actions.
+    fireEvent.input(filter, { target: { value: '' } });
+    await click(root, 'Replace key-4');
+    expect(value).not.toBeInTheDocument();
+    expect(getByRole(root, 'button', { name: 'Replace key-3' })).toBeVisible();
+    await click(root, 'Cancel');
+    expect(getByRole(root, 'button', { name: 'Replace key-4' })).toHaveFocus();
+
+    fireEvent.input(filter, { target: { value: 'nothing-like-this' } });
+    expect(root).toHaveTextContent('No secrets match.');
+  });
+
+  it('deletes an unused secret from its menu, which closes on Escape or an outside press', async () => {
+    const { root, api } = setup(state({ secrets: textSecrets }));
+    const remove = vi.spyOn(api, 'deleteSecret').mockResolvedValue();
+    await waitFor(() => expect(getByRole(root, 'heading', { name: 'key-0' })).toBeVisible());
+    expect(getByText(root, 'Unused')).toBeVisible();
+
+    const more = getByRole(root, 'button', { name: 'More actions for key-0' });
+    fireEvent.click(more);
+    const item = getByRole(root, 'button', { name: 'Delete secret key-0' });
+    fireEvent.keyDown(item, { key: 'Escape' });
+    expect(item).not.toBeVisible();
+    expect(more).toHaveFocus();
+    fireEvent.click(more);
+    fireEvent.pointerDown(document.body);
+    expect(item).not.toBeVisible();
+
+    fireEvent.click(more);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    fireEvent.click(item);
+    expect(remove).not.toHaveBeenCalled();
+    confirm.mockReturnValue(true);
+    fireEvent.click(item);
+    await waitFor(() => expect(remove).toHaveBeenCalledWith('key-0'));
   });
 
   it('keeps secretForm backwards-compatible for plain text and supports restricted formats for inline embedding', async () => {

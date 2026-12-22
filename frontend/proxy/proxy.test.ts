@@ -5,6 +5,7 @@ import {
   getByLabelText,
   queryByLabelText,
   getByRole,
+  getByTitle,
   queryByRole,
   waitFor,
 } from '@testing-library/preact';
@@ -532,7 +533,8 @@ describe('proxy admin DOM', () => {
     expect(root.textContent).toContain('Edit that file and use Reload file');
     await click(root, 'Credentials');
     expect(queryByRole(root, 'button', { name: 'Replace key' })).toBeNull();
-    expect(root.textContent).toContain('file · not used by any route');
+    expect(getByTitle(root, 'Loaded from a file on the server')).toHaveTextContent('File');
+    expect(root).toHaveTextContent('Unused');
   });
   it('returns to sign-in on 401 without persisting the administrator token', async () => {
     const { root, api } = setup();
@@ -785,10 +787,12 @@ describe('proxy configuration and credential operations', () => {
     );
     const secret = vi.spyOn(api, 'secret').mockResolvedValue();
     await click(root, 'Credentials');
+    await click(root, 'More actions for key');
     expect(getByRole(root, 'button', { name: 'Delete secret key' })).toBeDisabled();
+    expect(root).toHaveTextContent('In use by Example. Remove it there first.');
     await click(root, 'Replace key');
     expect(queryByLabelText(root, /Bound origin|Use route origin/)).toBeNull();
-    expect(root).toHaveTextContent('stored · used by Example');
+    expect(root).toHaveTextContent('Client approvals are kept.');
     fireEvent.input(getByLabelText(root, /New secret value/), {
       target: { value: 'opaque-credential-123' },
     });

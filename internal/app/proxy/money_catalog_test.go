@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/term-llm/term-llm/internal/app/proxy/pricing"
 	"github.com/term-llm/term-llm/internal/app/proxy/usagetap"
 	"github.com/term-llm/term-llm/internal/modelsdev"
 )
@@ -186,12 +187,12 @@ func TestMoneyModelsDevRefreshCancellationAndOffline(t *testing.T) {
 	s := testService(t)
 	s.pricing = modelsdev.NewClient("", server.Client())
 	s.pricing.Endpoint = server.URL
-	stop := s.startPricingRefresh(context.Background())
+	stop := pricing.StartRefresh(context.Background(), s.pricing)
 	<-started
 	stop()
 	<-canceled
 	t.Setenv("TERM_LLM_OFFLINE", "1")
 	// A canceled parent is not needed in offline mode; the worker never starts.
-	stop = s.startPricingRefresh(context.Background())
+	stop = pricing.StartRefresh(context.Background(), s.pricing)
 	stop()
 }

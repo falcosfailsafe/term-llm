@@ -2,7 +2,7 @@ import './credentials.css';
 import type { ProxyClient, ProxyState } from '../src/api/proxy-client';
 import { button, el, type UIContext } from './dom';
 import { exchangesView } from './exchanges';
-import { secretsView } from './security';
+import { secretsView } from './secrets';
 
 export type CredentialsSection = 'secrets' | 'exchanges';
 

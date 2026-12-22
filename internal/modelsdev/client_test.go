@@ -167,6 +167,31 @@ func TestClientConcurrentRefreshAndLookup(t *testing.T) {
 	}
 }
 
+func TestClientForceRefreshIgnoresTTL(t *testing.T) {
+	dir := t.TempDir()
+	recent := time.Now().UTC().Add(-time.Minute)
+	writeSnapshot(t, dir, recent, `{"anthropic":{"models":{"older":{}}}}`)
+	client := NewClient(dir, fixtureClient(fixture))
+	if err := client.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := client.Lookup("anthropic", "claude-haiku-5-5"); ok || !client.FetchedAt().Equal(recent) {
+		t.Fatal("Refresh fetched within TTL")
+	}
+	if err := client.ForceRefresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	reloaded := NewClient(dir, nil)
+	if err := reloaded.Load(); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []*Client{client, reloaded} {
+		if _, at, ok := c.Lookup("anthropic", "claude-haiku-5-5"); !ok || !at.After(recent) {
+			t.Fatalf("forced refresh did not replace the snapshot: %v %v", at, ok)
+		}
+	}
+}
+
 func TestClientPersistenceFailureKeepsFetchedSnapshot(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "not-a-directory")
 	if err := os.WriteFile(path, nil, 0o600); err != nil {

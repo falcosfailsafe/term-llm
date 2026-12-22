@@ -16,6 +16,7 @@ const ICON_PATHS = {
   file: 'M5 3h9l5 5v13H5z M14 3v6h5 M9 13h6M9 17h4',
   clock: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M12 6v6l4 2',
   plus: 'M5 12h14M12 5v14',
+  more: 'M5 12h.01M12 12h.01M19 12h.01',
   lock: 'M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3 M12 14v3',
 } as const;
 

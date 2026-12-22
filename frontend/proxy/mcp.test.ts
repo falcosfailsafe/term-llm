@@ -21,7 +21,8 @@ import { homeView } from './home';
 import { safeAuthorizationURL } from './mcp-oauth';
 import { requestsView } from './requests';
 import { routesView } from './routes';
-import { callersView, secretsView } from './security';
+import { secretsView } from './secrets';
+import { callersView } from './security';
 
 const presets: ProxyPreset[] = [
   {
@@ -804,9 +805,9 @@ describe('Credentials, Clients, Home, and Requests MCP projections', () => {
 
     const root = secretsView(makeState({ mcp: [registered, draft] }), api, context);
     document.body.append(root);
-    expect(root).toHaveTextContent('Docs OAuth client secret');
-    expect(root).toHaveTextContent('OAuth only');
-    expect(root).not.toHaveTextContent('Draft OAuth client secret');
+    expect(getByRole(root, 'heading', { name: 'MCP client secrets' })).toBeVisible();
+    expect(getByRole(root, 'heading', { name: 'Docs' })).toBeVisible();
+    expect(queryByRole(root, 'heading', { name: 'Draft' })).toBeNull();
 
     fireEvent.click(getByRole(root, 'button', { name: 'View provider' }));
     expect(navigate).toHaveBeenCalledWith('Routes', 'mcp:docs:connection');

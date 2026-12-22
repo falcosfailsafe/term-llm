@@ -518,6 +518,7 @@ export interface ProxyState {
   mcp_unavailable?: string;
   defaults: ProxyDefaults | null;
   money?: ProxyMoneySettings;
+  pricing_fetched_at?: string;
   presets?: ProxyPreset[];
   auth: 'passkey' | 'bearer';
   bearer?: boolean;
@@ -1329,6 +1330,9 @@ export class ProxyClient {
   }
   money(settings: ProxyMoneySettings): Promise<void> {
     return this.request('money', 'PUT', settings);
+  }
+  refreshPricing(): Promise<{ fetched_at: string }> {
+    return this.request('pricing/refresh', 'POST');
   }
   usage(signal?: AbortSignal): Promise<ProxyUsageSnapshot> {
     return this.request('usage', 'GET', undefined, false, !signal, signal);

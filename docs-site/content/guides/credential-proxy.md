@@ -1369,9 +1369,11 @@ and published context tiers. Explicit operator rate cards override the catalog;
 bundled first-party prices are an offline fallback. The proxy loads its snapshot
 from `<state-dir>/pricing`, refreshes in the background (12-hour catalog TTL), and
 keeps the last good snapshot if refresh fails. Request handling never fetches
-prices. `TERM_LLM_OFFLINE` disables background refresh. Price details show the
-source and retrieval date. Missing rates/counts stay unknown; no fuzzy matching,
-automatic FX or invented invoice charges.
+prices. When a new model shows no cost, use **Admin → Model prices → Refresh
+prices** (or `POST /_proxy/api/pricing/refresh`) to fetch the catalog now;
+finished requests are not repriced. `TERM_LLM_OFFLINE` disables both kinds of
+refresh. Price details show the source and retrieval date. Missing rates/counts
+stay unknown; no fuzzy matching, automatic FX or invented invoice charges.
 
 For account-backed ChatGPT plans, the API-equivalent estimate uses the exact
 response model and the service tier requested by the client. The ChatGPT

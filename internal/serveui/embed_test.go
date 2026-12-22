@@ -378,8 +378,11 @@ func TestProductionBundleSizeBudgets(t *testing.T) {
 		// the responsive catalog bring the two standalone assets to 408.4/138.6
 		// and 100.9/20.8 kB. Keep the two-file contract and ~1% headroom.
 		// The Debug tab's hidden-header pattern editor takes JS to ~413.0/140.4 kB.
-		"dist/proxy.js":  {raw: 417_000, gzip: 141_800},
-		"dist/proxy.css": {raw: 101_800, gzip: 21_050},
+		// The secrets table (row actions, menu, inline replace, narrow layout)
+		// takes CSS from 101.8/21.0 to 105.0/21.6 kB; JS stays within budget.
+		// The Admin model-price refresh then takes JS to ~417.6/141.8 kB.
+		"dist/proxy.js":  {raw: 419_000, gzip: 142_400},
+		"dist/proxy.css": {raw: 105_900, gzip: 21_800},
 	}
 	for name, budget := range budgets {
 		body, err := testBuildAsset(name)

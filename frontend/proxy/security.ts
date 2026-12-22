@@ -31,7 +31,6 @@ import { relaySubmit } from './relay-fields';
 import { authLabel, joinLocalPrefix, routeRules } from './route-rules';
 import {
   actions,
-  badge,
   button,
   card,
   clearPassword,
@@ -56,11 +55,6 @@ const secretFormatLabels: Record<SecretFormat, string> = {
   text: 'Plain text (API key / token)',
   json: 'JSON (service account or OAuth refresh token)',
   pem: 'PEM signing key (RSA private key)',
-};
-const secretFormatBadges: Record<SecretFormat, string> = {
-  text: 'Plain text',
-  json: 'JSON credential',
-  pem: 'PEM signing key',
 };
 
 export function secretFormat(secret: Pick<ProxySecret, 'format'>): SecretFormat {
@@ -145,24 +139,12 @@ function validateStructuredCredential(format: 'json' | 'pem', raw: string): void
   }
 }
 
-function rotationWarningText(
-  existing: Pick<ProxySecret, 'name' | 'format' | 'routes' | 'exchanges'>,
-  format: SecretFormat,
-): string {
-  const exchanges = existing.exchanges ?? [];
-  if (exchanges.length) {
-    const noun = exchanges.length === 1 ? 'exchange' : 'exchanges';
-    const jsonNote =
-      format === 'json'
-        ? ' Changing public identity fields or OAuth credentials requires fresh client approval on linked relays, and removing referenced fields will be rejected.'
-        : '';
-    return `Used by ${noun} ${exchanges.join(', ')}. Replacing this secret invalidates cached access tokens immediately; dispatched requests may continue using previous tokens.${jsonNote}`;
-  }
-  const routes = existing.routes ?? [];
-  if (routes.length) {
-    return `Used by ${routes.join(', ')}. Same-name rotation keeps client grants; dispatched requests may still use the old value.`;
-  }
-  return '';
+function rotationWarningText(format: SecretFormat): string {
+  const jsonNote =
+    format === 'json'
+      ? ' Changing public identity fields or OAuth credentials requires fresh client approval on linked relays, and removing referenced fields will be rejected.'
+      : '';
+  return `Replacing this secret invalidates cached access tokens immediately; dispatched requests may continue using previous tokens.${jsonNote}`;
 }
 
 function rotationConfirmMessage(
@@ -201,7 +183,6 @@ export function secretForm(
 
   const name = input(existing?.name ?? options.name);
   name.required = true;
-  name.readOnly = !!existing;
   name.pattern = slugPattern;
   name.maxLength = 64;
 
@@ -209,8 +190,6 @@ export function secretForm(
     allowedFormats.map((fmt) => [fmt, secretFormatLabels[fmt]]),
     initialFormat,
   );
-  formatSelect.disabled = !!existing;
-  const showFormatPicker = allowedFormats.length > 1 || (!!existing && existingFormat !== 'text');
 
   const inputMethod = select(
     [
@@ -226,7 +205,7 @@ export function secretForm(
   const textField = field(
     'New secret value',
     textValue,
-    'Write-only: the stored value cannot be viewed.',
+    existing ? '' : 'Write-only: the stored value cannot be viewed.',
   );
 
   const fileInput = input('', 'file');
@@ -321,20 +300,20 @@ export function secretForm(
   syncInputs();
 
   const form = el('form');
-  if (showFormatPicker) {
+  if (existing) {
+    // The row being edited already shows the name and format; neither can change.
+    form.setAttribute('aria-label', `Replace ${existing.name}`);
+  } else if (allowedFormats.length > 1) {
     const row = el('div', field('Secret name', name), field('Secret format', formatSelect));
     row.className = 'secret-form-grid';
     form.append(row);
   } else {
     form.append(field('Secret name', name));
   }
-  if (existing) {
-    const warning = rotationWarningText(existing, initialFormat);
-    if (warning) {
-      const note = el('p', warning);
-      note.className = existing.exchanges?.length ? 'warning' : 'secret-format-note';
-      form.append(note);
-    }
+  if (existing?.exchanges?.length) {
+    const warning = el('p', rotationWarningText(initialFormat));
+    warning.className = 'warning';
+    form.append(warning);
   }
   form.append(formatNote, methodField, textField, fileField, pasteField);
 
@@ -392,204 +371,17 @@ export function secretForm(
       options.cancel();
     }),
   );
+  if (existing && !existing.exchanges?.length) {
+    const note = el(
+      'p',
+      existing.routes?.length
+        ? 'Client approvals are kept. Requests already sent may still use the old value, which can’t be recovered.'
+        : 'The old value can’t be recovered.',
+    );
+    note.className = 'secret-format-note';
+    form.append(note);
+  }
   return form;
-}
-
-function fieldCodeList(names: string[], emptyText: string): HTMLElement | string {
-  if (!names.length) return emptyText;
-  const list = el('div', ...names.map((item) => el('code', item)));
-  list.className = 'secret-field-list';
-  return list;
-}
-
-function secretCard(
-  secret: ProxySecret,
-  api: ProxyClient,
-  context: UIContext,
-  onReplace: (row: HTMLElement) => void,
-): HTMLElement {
-  const format = secretFormat(secret);
-  const routes = secret.routes ?? [];
-  const exchanges = secret.exchanges ?? [];
-  const usedByRoutes = routes.length > 0;
-  const usedByExchanges = exchanges.length > 0;
-  const used = usedByRoutes || usedByExchanges;
-
-  const heading = el('h2', secret.name);
-  heading.tabIndex = -1;
-  const title = el(
-    'div',
-    heading,
-    badge(
-      format === 'json' && secret.key_fields?.length
-        ? 'JSON signing key'
-        : secretFormatBadges[format],
-    ),
-  );
-  title.className = 'secret-card-title';
-  if (secret.source === 'file') title.append(badge('Read-only'));
-
-  const usageParts: string[] = [];
-  if (usedByRoutes) usageParts.push(`used by ${routes.join(', ')}`);
-  if (usedByExchanges) {
-    usageParts.push(
-      `used by ${exchanges.length === 1 ? 'exchange' : 'exchanges'} ${exchanges.join(', ')}`,
-    );
-  }
-  if (!usageParts.length) {
-    usageParts.push(format === 'text' ? 'not used by any route' : 'not used by any exchange');
-  }
-  const meta = el('p', `${secret.source} · ${usageParts.join(' · ')}`);
-  meta.className = 'secret-meta';
-
-  const row = el('section');
-  row.className = 'secret-card';
-  row.dataset.focus = `secret:${secret.name}`;
-  const header = el('div', title);
-  header.className = 'secret-card-header';
-  row.append(header, meta);
-
-  if (format === 'json' || format === 'pem') {
-    const facts = el('dl');
-    facts.className = 'route-facts secret-facts';
-    if (format === 'json') {
-      facts.append(
-        el('dt', 'Signing key fields'),
-        el('dd', fieldCodeList(secret.key_fields ?? [], 'None detected')),
-        el('dt', 'Claimable public fields'),
-        el('dd', fieldCodeList(secret.public_fields ?? [], 'None detected')),
-      );
-    } else {
-      facts.append(el('dt', 'Signing key'), el('dd', 'Unencrypted RSA private key (write-only)'));
-    }
-    if (usedByExchanges) {
-      facts.append(el('dt', 'Used by exchanges'), el('dd', fieldCodeList(exchanges, 'None')));
-    }
-    row.append(facts);
-  }
-
-  const rowActions = actions();
-  if (usedByExchanges || format !== 'text') {
-    rowActions.append(
-      button(usedByExchanges ? 'View exchanges' : 'Open exchanges', () =>
-        context.navigate('Exchanges'),
-      ),
-    );
-  }
-  if (secret.source === 'stored') {
-    const remove = confirmAction(
-      `Delete secret ${secret.name}`,
-      async () => {
-        await api.deleteSecret(secret.name);
-        await context.refresh();
-        context.announce(`Deleted secret ${secret.name}. Its value cannot be recovered.`);
-      },
-      context,
-      `Delete secret ${secret.name}? Its value cannot be recovered. Referenced secrets cannot be deleted.`,
-    );
-    remove.disabled = used;
-    if (used) {
-      remove.title =
-        usedByRoutes && usedByExchanges
-          ? 'Remove route and exchange references before deleting this secret.'
-          : usedByExchanges
-            ? 'Remove exchange references before deleting this secret.'
-            : 'Remove route references before deleting this secret.';
-    }
-    rowActions.append(
-      button(`Replace ${secret.name}`, () => onReplace(row)),
-      remove,
-    );
-  }
-  if (rowActions.childElementCount) row.append(rowActions);
-  return row;
-}
-
-export function secretsView(state: ProxyState, api: ProxyClient, context: UIContext): HTMLElement {
-  const heading = el('h2', 'Secrets');
-  heading.tabIndex = -1;
-  const introCopy = el(
-    'p',
-    'Write-only credentials referenced by name. Plain text keys work in routes and relays; JSON and PEM keys are for exchanges only. File-sourced secrets are read-only.',
-  );
-  const editor = el('div');
-  function edit(existing?: ProxySecret) {
-    const form = secretForm(state, api, context, {
-      existing,
-      formats: existing ? undefined : ['text', 'json', 'pem'],
-      defaultFormat: 'text',
-      cancel: () => {
-        editor.replaceChildren();
-        view.querySelector('h2')?.focus();
-      },
-    });
-    editor.replaceChildren(card(existing ? 'Replace secret' : 'Store secret', form));
-    const firstEditable = existing
-      ? secretFormat(existing) === 'text'
-        ? form.querySelector<HTMLElement>('input[type=password]')
-        : form.querySelector<HTMLElement>('input[type=file]')
-      : form.querySelector<HTMLElement>('input');
-    firstEditable?.focus();
-  }
-  const addButton = button('Add secret', () => {
-    view.insertBefore(editor, view.children[1] ?? null);
-    edit();
-  });
-  addButton.className = 'primary';
-  const introActions = el('div', addButton);
-  introActions.className = 'providers-intro-actions';
-  const intro = el('section', el('div', heading, introCopy), introActions);
-  intro.className = 'page-intro providers-intro';
-
-  const view = el('div', intro, editor);
-  const mcpRegistered = (state.mcp ?? []).filter(
-    (server) => server.status !== 'draft' && server.client_id,
-  );
-  if (!state.secrets.length && !mcpRegistered.length) {
-    const empty = el(
-      'p',
-      'No secrets stored yet. Add a plain text API key for routes or a JSON/PEM signing key for credential exchanges.',
-    );
-    empty.className = 'secret-empty';
-    view.append(empty);
-  }
-  for (const secret of state.secrets) {
-    view.append(
-      secretCard(secret, api, context, (row) => {
-        row.append(editor);
-        edit(secret);
-      }),
-    );
-  }
-  if (mcpRegistered.length) {
-    const mcpHeading = el('h3', 'MCP client secrets');
-    mcpHeading.className = 'mcp-secrets-heading';
-    const mcpNote = el(
-      'p',
-      'MCP OAuth client secrets are write-only, scoped to one server registration, and cannot be used by other routes or relays.',
-    );
-    mcpNote.className = 'secret-meta';
-    view.append(mcpHeading, mcpNote);
-    for (const server of mcpRegistered) {
-      const cardHeading = el('h2', `${server.label || server.id} OAuth client secret`);
-      cardHeading.tabIndex = -1;
-      const title = el('div', cardHeading, badge('OAuth only'), badge('Write-only'));
-      title.className = 'secret-card-title';
-      const meta = el(
-        'p',
-        `Used only by ${server.id} · Replace on this provider’s Connection tab.`,
-      );
-      meta.className = 'secret-meta';
-      const openProvider = button('View provider', () =>
-        context.navigate('Routes', `mcp:${server.id}:connection`),
-      );
-      const row = el('section', title, meta, actions(openProvider));
-      row.className = 'secret-card';
-      row.dataset.focus = `mcp-secret:${server.id}`;
-      view.append(row);
-    }
-  }
-  return view;
 }
 
 export function callerCurl(route: ProxyRoute, origin: string): string {
