@@ -44,6 +44,10 @@ type Usage struct {
 	Ambiguous   bool   `json:"ambiguous"`
 	Source      Source `json:"source"`
 	Turns       int64  `json:"turns"`
+	// CacheWrite1h is the part of CacheWrite kept for one hour, which providers
+	// price above the five-minute rest. Nil means no consistent split was
+	// reported, never that every write was short-lived.
+	CacheWrite1h *int64 `json:"cache_write_1h,omitempty"`
 	// VeniceCostMicros is a verified provider-reported charge in USD micros.
 	// Nil means absent or invalid; a non-nil zero is an actual observation.
 	VeniceCostMicros *int64 `json:"venice_cost_micros,omitempty"`

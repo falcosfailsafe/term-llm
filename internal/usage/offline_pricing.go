@@ -20,6 +20,12 @@ type OfflinePricing struct {
 	CacheWriteTTL          string
 }
 
+// OneHourCacheWrite returns the one-hour write price that goes with rates. Only
+// Anthropic's list, whose ordinary write price is for five minutes, has one.
+func (p OfflinePricing) OneHourCacheWrite(rates OfflineTokenPrices) (int64, bool) {
+	return rates.Input * oneHourCacheWriteInputMultiple, p.CacheWriteTTL == "5m"
+}
+
 // LookupOfflinePricing reads the bundled map directly: no fetcher, filesystem,
 // network, prefix/substring matching, effort aliases or provider-name inference.
 // The caller must independently establish the first-party upstream and exact

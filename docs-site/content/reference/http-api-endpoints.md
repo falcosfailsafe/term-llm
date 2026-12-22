@@ -205,7 +205,7 @@ may be different.
 | Grok / OpenCode Go live usage | `providers.grok.base_url` (explicit `type: grok`), `providers.opencode-go.base_url` | Changed app propagation to the matching `/billing?format=credits` and `/usage` routes; local app/provider usage regressions. |
 | ChatGPT account usage | `CHATGPT_USAGE_BASE_URL` | Changed dedicated account root, default `https://chatgpt.com/backend-api` + `/wham/usage`; local OAuth usage regression; never inherits Codex or Platform roots. |
 | Cursor built-in usage client | `CURSOR_USAGE_BASE_URL` | Changed, default `https://api2.cursor.sh`; external Cursor inference CLI remains out of scope. |
-| models.dev pricing catalog | `MODELS_DEV_BASE_URL` | Changed; `/api.json`, local pricing request regression. |
+| models.dev pricing catalog | `MODELS_DEV_BASE_URL` | Changed; `/api.json`, plus `/experimental/v2.0/api.json` for one-hour cache-write prices (optional: other prices still load if it fails); local pricing request regression. |
 | OpenCode public model catalog | `OPENCODE_CATALOG_BASE_URL` | Changed separate uncredentialed catalog root plus `/api.json`, shared by default Go and Zen paths; local catalog regression. Explicit inference gateway roots suppress this public fallback. |
 | LiteLLM pricing catalog | `LITELLM_PRICING_BASE_URL` | Changed; raw repository root plus the existing catalog path, local pricing request regression. |
 | Release discovery / upgrade archives and checksums | `TERM_LLM_RELEASE_BASE_URL` | Changed; defaults to GitHub web root. Release discovery prefix regression; existing verified-download tests retained. |

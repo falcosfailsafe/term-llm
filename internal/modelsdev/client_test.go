@@ -143,9 +143,13 @@ func TestClientLoadRejectsInvalidCacheWithoutReplacingSnapshot(t *testing.T) {
 }
 
 func TestClientConcurrentRefreshAndLookup(t *testing.T) {
-	var calls atomic.Int32
+	var catalogs, supplements atomic.Int32
 	client := NewClient(t.TempDir(), &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		calls.Add(1)
+		if req.URL.Path == cacheWritePath {
+			supplements.Add(1)
+		} else {
+			catalogs.Add(1)
+		}
 		return fixtureClient(fixture).Transport.RoundTrip(req)
 	})})
 	var wg sync.WaitGroup
@@ -162,8 +166,8 @@ func TestClientConcurrentRefreshAndLookup(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if calls.Load() != 1 {
-		t.Fatalf("concurrent refresh fetched %d times", calls.Load())
+	if catalogs.Load() != 1 || supplements.Load() != 1 {
+		t.Fatalf("concurrent refresh fetched the catalog %d times and cache writes %d times", catalogs.Load(), supplements.Load())
 	}
 }
 

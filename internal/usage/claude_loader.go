@@ -28,6 +28,9 @@ type claudeEntry struct {
 			OutputTokens             int `json:"output_tokens"`
 			CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
 			CacheReadInputTokens     int `json:"cache_read_input_tokens"`
+			CacheCreation            struct {
+				Ephemeral1hInputTokens int `json:"ephemeral_1h_input_tokens"`
+			} `json:"cache_creation"`
 		} `json:"usage"`
 	} `json:"message"`
 	IsAPIErrorMessage bool `json:"isApiErrorMessage"`
@@ -188,15 +191,16 @@ func loadClaudeFile(path string, seen map[string]bool) ([]UsageEntry, []error) {
 		}
 
 		entries = append(entries, UsageEntry{
-			Timestamp:        ts,
-			SessionID:        entry.SessionID,
-			Model:            entry.Message.Model,
-			InputTokens:      entry.Message.Usage.InputTokens,
-			OutputTokens:     entry.Message.Usage.OutputTokens,
-			CacheWriteTokens: entry.Message.Usage.CacheCreationInputTokens,
-			CacheReadTokens:  entry.Message.Usage.CacheReadInputTokens,
-			CostUSD:          entry.CostUSD,
-			Provider:         ProviderClaudeCode,
+			Timestamp:          ts,
+			SessionID:          entry.SessionID,
+			Model:              entry.Message.Model,
+			InputTokens:        entry.Message.Usage.InputTokens,
+			OutputTokens:       entry.Message.Usage.OutputTokens,
+			CacheWriteTokens:   entry.Message.Usage.CacheCreationInputTokens,
+			CacheWrite1hTokens: entry.Message.Usage.CacheCreation.Ephemeral1hInputTokens,
+			CacheReadTokens:    entry.Message.Usage.CacheReadInputTokens,
+			CostUSD:            entry.CostUSD,
+			Provider:           ProviderClaudeCode,
 		})
 	}
 

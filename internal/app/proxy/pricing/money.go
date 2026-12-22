@@ -30,6 +30,7 @@ type MoneyInput struct {
 	Billing, Provider, Model, Tier                               string
 	UsageState                                                   string // reported, partial, unknown
 	InputTokens, OutputTokens, CacheReadTokens, CacheWriteTokens int64
+	CacheWrite1hTokens                                           *int64 // part of CacheWriteTokens; nil when the split is unknown
 	Charge                                                       *MoneyCharge
 	RefusedBeforeDispatch                                        bool // not an inferred zero from an HTTP error
 }
@@ -42,17 +43,19 @@ type MoneyCharge struct {
 // All prices are micros per million tokens. Input/output prices are required;
 // nil is not a free rate. Cache prices must be explicitly
 // supplied even when zero; nil means the cache semantics are not priced.
+// CacheWrite covers every write unless CacheWrite1h prices one-hour writes apart.
 type MoneyRate struct {
-	Provider   string `json:"provider" yaml:"provider"`
-	Model      string `json:"model" yaml:"model"`
-	Tier       string `json:"tier" yaml:"tier"`
-	Currency   string `json:"currency" yaml:"currency"`
-	Source     string `json:"source" yaml:"source"`
-	AsOf       string `json:"asof" yaml:"asof"`
-	Input      *int64 `json:"input_micros_per_million" yaml:"input_micros_per_million"`
-	Output     *int64 `json:"output_micros_per_million" yaml:"output_micros_per_million"`
-	CacheRead  *int64 `json:"cache_read_micros_per_million,omitempty" yaml:"cache_read_micros_per_million,omitempty"`
-	CacheWrite *int64 `json:"cache_write_micros_per_million,omitempty" yaml:"cache_write_micros_per_million,omitempty"`
+	Provider     string `json:"provider" yaml:"provider"`
+	Model        string `json:"model" yaml:"model"`
+	Tier         string `json:"tier" yaml:"tier"`
+	Currency     string `json:"currency" yaml:"currency"`
+	Source       string `json:"source" yaml:"source"`
+	AsOf         string `json:"asof" yaml:"asof"`
+	Input        *int64 `json:"input_micros_per_million" yaml:"input_micros_per_million"`
+	Output       *int64 `json:"output_micros_per_million" yaml:"output_micros_per_million"`
+	CacheRead    *int64 `json:"cache_read_micros_per_million,omitempty" yaml:"cache_read_micros_per_million,omitempty"`
+	CacheWrite   *int64 `json:"cache_write_micros_per_million,omitempty" yaml:"cache_write_micros_per_million,omitempty"`
+	CacheWrite1h *int64 `json:"cache_write_1h_micros_per_million,omitempty" yaml:"cache_write_1h_micros_per_million,omitempty"`
 }
 
 // MaxMoneyMicros is the largest amount that round-trips exactly in JSON consumers.
@@ -80,7 +83,7 @@ func ValidateMoneyRates(rates []MoneyRate) error {
 			return fmt.Errorf("money rate requires unique provider/model/tier and dated currency/source")
 		}
 		seen[key] = true
-		for _, n := range []*int64{r.Input, r.Output, r.CacheRead, r.CacheWrite} {
+		for _, n := range []*int64{r.Input, r.Output, r.CacheRead, r.CacheWrite, r.CacheWrite1h} {
 			if n != nil && (*n < 0 || *n > MaxMoneyMicros) {
 				return fmt.Errorf("money rate out of range")
 			}
@@ -159,7 +162,7 @@ func CalculateMoney(in MoneyInput, rates []MoneyRate) Money {
 		if in.UsageState == "partial" {
 			m.Kind = "estimated_floor"
 		}
-		m.Amount, m.Currency, m.Source, m.AsOf, m.Reason = &n, r.Currency, r.Source, r.AsOf, ""
+		m.Amount, m.Currency, m.Source, m.AsOf, m.Reason = &n, r.Currency, r.Source, r.AsOf, cacheWriteCaveat(in, r)
 		snapshot := r
 		input, output := *r.Input, *r.Output
 		snapshot.Input, snapshot.Output = &input, &output
@@ -171,15 +174,41 @@ func CalculateMoney(in MoneyInput, rates []MoneyRate) Money {
 			v := *r.CacheWrite
 			snapshot.CacheWrite = &v
 		}
+		if r.CacheWrite1h != nil {
+			v := *r.CacheWrite1h
+			snapshot.CacheWrite1h = &v
+		}
 		m.Rate = &snapshot
 		return m
 	}
 	return m
 }
+
+// cacheWriteCaveat explains writes priced at the card's ordinary write rate
+// because either the lifetime split or a separate one-hour price is missing.
+func cacheWriteCaveat(in MoneyInput, r MoneyRate) string {
+	switch {
+	case in.CacheWriteTokens <= 0:
+	case in.CacheWrite1hTokens == nil && r.CacheWrite1h != nil:
+		return "Cache-write lifetimes were not reported; all cache writes use the ordinary write price."
+	case in.CacheWrite1hTokens != nil && *in.CacheWrite1hTokens > 0 && r.CacheWrite1h == nil:
+		return "The price card has no one-hour cache-write price; all cache writes use its ordinary write price."
+	}
+	return ""
+}
+
 func moneyTokenCost(in MoneyInput, r MoneyRate) (int64, bool) {
 	total := new(big.Int)
-	counts := []int64{in.InputTokens, in.OutputTokens, in.CacheReadTokens, in.CacheWriteTokens}
-	prices := []*int64{r.Input, r.Output, r.CacheRead, r.CacheWrite}
+	shortWrites, longWrites := in.CacheWriteTokens, int64(0)
+	if in.CacheWrite1hTokens != nil && r.CacheWrite1h != nil {
+		longWrites = *in.CacheWrite1hTokens
+		if longWrites < 0 || longWrites > shortWrites {
+			return 0, false
+		}
+		shortWrites -= longWrites
+	}
+	counts := []int64{in.InputTokens, in.OutputTokens, in.CacheReadTokens, shortWrites, longWrites}
+	prices := []*int64{r.Input, r.Output, r.CacheRead, r.CacheWrite, r.CacheWrite1h}
 	for i, count := range counts {
 		if count < 0 {
 			return 0, false

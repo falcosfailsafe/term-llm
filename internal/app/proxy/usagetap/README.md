@@ -108,8 +108,9 @@ Different reasons produce `mixed`, not first-choice success. Cumulative events
 replace their indexed reasons/counters; replay does not add them. Oversized lists,
 duplicates or malformed optional diagnostics conservatively qualify diagnostics,
 without poisoning otherwise valid usage. Unknown free-form reasons are never
-retained. TTL counters remain diagnostics, never additions to the parent write
-counter or inputs to frozen prices. Compatible cache-write extensions with
+retained. TTL counters are never additions to the parent write counter. Pricing
+uses `Usage.CacheWrite1h`, which is set only when both TTL counters are reported
+and add up to that parent; otherwise the split is unknown. Compatible cache-write extensions with
 unverified accounting semantics remain unobserved.
 
 Diagnostics distinguish completed transport from usage completeness: an observed

@@ -231,3 +231,29 @@ func (r rejectModelsDevNetwork) RoundTrip(*http.Request) (*http.Response, error)
 	r.t.Error("local pricing lookup attempted network I/O")
 	return nil, context.Canceled
 }
+
+func TestPublishedOneHourWritePriceBeatsTheMultiple(t *testing.T) {
+	rate := func(v float64) *float64 { return &v }
+	pricing, ok := modelsDevModelPricing(modelsdev.Cost{
+		Input: rate(1), Output: rate(1), CacheWrite: rate(1.25), CacheWrite1h: rate(1.5),
+		Tiers: []modelsdev.Tier{{Input: rate(2), Output: rate(2), CacheWrite: rate(2.5), CacheWrite1h: rate(3), Tier: modelsdev.TierBoundary{Type: "context", Size: 200_000}}},
+	})
+	if !ok {
+		t.Fatal("no pricing")
+	}
+	entry := UsageEntry{CacheWriteTokens: 1_000_000, CacheWrite1hTokens: 1_000_000}
+	if got := calculateCostWithPricing(entry, pricing); math.Abs(got-3) > 1e-9 {
+		t.Fatalf("long-context one-hour writes cost %g, want 3", got)
+	}
+	if got := calculateCostWithPricing(withAggregate(entry), pricing); math.Abs(got-1.5) > 1e-9 {
+		t.Fatalf("aggregated one-hour writes cost %g, want 1.5", got)
+	}
+	// LiteLLM publishes the same price under its own key.
+	fetcher := NewPricingFetcher()
+	if err := fetcher.parseData([]byte(`{"m":{"input_cost_per_token":1e-6,"cache_creation_input_token_cost_above_1hr":1.5e-6}}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got := calculateCostWithPricing(withAggregate(entry), fetcher.cache["m"]); math.Abs(got-1.5) > 1e-9 {
+		t.Fatalf("LiteLLM one-hour writes cost %g, want 1.5", got)
+	}
+}

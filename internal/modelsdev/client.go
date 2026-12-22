@@ -23,6 +23,10 @@ type diskSnapshot struct {
 	Version   int       `json:"version"`
 	FetchedAt time.Time `json:"fetched_at"`
 	Catalog   Catalog   `json:"catalog"`
+	// CacheWrites records that one-hour cache-write prices were looked for.
+	// Snapshots from before that remain usable, but are refreshed early when
+	// the endpoint has such prices to offer.
+	CacheWrites bool `json:"cache_writes,omitempty"`
 }
 
 // Client is a concurrency-safe snapshot cache. Load and Lookup never fetch.
@@ -39,6 +43,7 @@ type Client struct {
 	mu         sync.RWMutex
 	catalog    Catalog
 	fetchedAt  time.Time
+	incomplete bool // loaded from a snapshot without CacheWrites
 }
 
 // NewClient constructs a client without performing disk or network I/O. An
@@ -84,7 +89,7 @@ func (c *Client) load() error {
 	if !hasModels(cached.Catalog) {
 		return fmt.Errorf("models.dev cache carried no models")
 	}
-	c.install(cached.Catalog, cached.FetchedAt)
+	c.install(cached.Catalog, cached.FetchedAt, !cached.CacheWrites)
 	return nil
 }
 
@@ -121,7 +126,10 @@ func (c *Client) refresh(ctx context.Context, isFresh func(time.Time) bool) erro
 	if !loaded {
 		_ = c.load()
 	}
-	if at := c.FetchedAt(); !at.IsZero() && isFresh(at) {
+	c.mu.RLock()
+	previous, at, incomplete := c.catalog, c.fetchedAt, c.incomplete
+	c.mu.RUnlock()
+	if !at.IsZero() && !(incomplete && isDefaultEndpoint(c.Endpoint)) && isFresh(at) {
 		return nil
 	}
 	catalog, err := Fetch(ctx, c.httpClient, c.Endpoint)
@@ -132,7 +140,13 @@ func (c *Client) refresh(ctx context.Context, isFresh func(time.Time) bool) erro
 		return fmt.Errorf("models.dev catalog carried no models")
 	}
 	fetchedAt := time.Now().UTC()
-	c.install(catalog, fetchedAt)
+	// Without the supplement, keep earlier one-hour prices that still match.
+	if writes, err := fetchCacheWrites(ctx, c.httpClient, c.Endpoint); err == nil {
+		addOneHourWrites(catalog, writes)
+	} else {
+		addOneHourWrites(catalog, previous)
+	}
+	c.install(catalog, fetchedAt, false)
 	if c.cacheDir == "" {
 		return nil
 	}
@@ -151,12 +165,12 @@ func hasModels(catalog Catalog) bool {
 	return false
 }
 
-func (c *Client) install(catalog Catalog, fetchedAt time.Time) {
+func (c *Client) install(catalog Catalog, fetchedAt time.Time, incomplete bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	// An explicit Load must not roll a newer successful fetch back.
 	if c.catalog == nil || !fetchedAt.Before(c.fetchedAt) {
-		c.catalog, c.fetchedAt = catalog, fetchedAt
+		c.catalog, c.fetchedAt, c.incomplete = catalog, fetchedAt, incomplete
 	}
 }
 
@@ -178,7 +192,7 @@ func (c *Client) Snapshot() (Catalog, time.Time) {
 }
 
 func (c *Client) save(catalog Catalog, fetchedAt time.Time) error {
-	body, err := json.Marshal(diskSnapshot{Version: cacheVersion, FetchedAt: fetchedAt, Catalog: catalog})
+	body, err := json.Marshal(diskSnapshot{Version: cacheVersion, FetchedAt: fetchedAt, Catalog: catalog, CacheWrites: true})
 	if err != nil {
 		return err
 	}

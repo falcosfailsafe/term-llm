@@ -70,7 +70,7 @@ func finishTokenMoney(in MoneyInput, observed *ObservedUsage, rates []MoneyRate,
 		money.Reason = "Separate cache-write usage is not reported for this nonzero write tariff; no zero write count is assumed."
 		return money
 	}
-	if price.CacheWriteTTL != "" && in.CacheWriteTokens != 0 {
+	if price.CacheWriteTTL != "" && in.CacheWriteTokens != 0 && in.CacheWrite1hTokens == nil {
 		money.Reason = "Cache-write TTL is not reported; no matching dated write price can be selected."
 		return money
 	}
@@ -86,10 +86,12 @@ func finishTokenMoney(in MoneyInput, observed *ObservedUsage, rates []MoneyRate,
 		}
 	}
 	card := MoneyRate{Provider: in.Provider, Model: in.Model, Tier: in.Tier, Currency: price.Currency, Source: price.Source, AsOf: price.AsOf, Input: &selected.Input, Output: &selected.Output, CacheRead: &selected.CacheRead}
-	// The Anthropic bundled write price requires a 5m TTL that the observer
-	// cannot attest. Omit it, even in a zero-write request's frozen price card.
+	// Anthropic's bundled write prices depend on a TTL. Omit them unless usage
+	// attests the split, even in a zero-write request's frozen price card.
 	if price.CacheWriteTTL == "" {
 		card.CacheWrite = &selected.CacheWrite
+	} else if oneHour, ok := price.OneHourCacheWrite(selected); ok && in.CacheWrite1hTokens != nil {
+		card.CacheWrite, card.CacheWrite1h = &selected.CacheWrite, &oneHour
 	}
 	return CalculateMoney(in, []MoneyRate{card})
 }

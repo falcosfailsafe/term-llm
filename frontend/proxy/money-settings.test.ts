@@ -55,6 +55,13 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 describe('money settings', () => {
+  it('accepts an optional one-hour cache-write price', () => {
+    const card = { ...rate, cache_write_1h_micros_per_million: 8000000 };
+    expect(parseMoneyRates(JSON.stringify([card]))).toEqual([card]);
+    expect(() =>
+      parseMoneyRates(JSON.stringify([{ ...card, cache_write_1h_micros_per_million: -1 }])),
+    ).toThrow('non-negative');
+  });
   it('loads real bare settings only when opened and saves exact budget plus dated cards', async () => {
     const { view, get, save, refresh, open } = setup();
     expect(get).not.toHaveBeenCalled();

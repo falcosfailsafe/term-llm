@@ -35,6 +35,7 @@ export function parseMoneyRates(raw: string): ProxyMoneyRate[] {
     'output_micros_per_million',
     'cache_read_micros_per_million',
     'cache_write_micros_per_million',
+    'cache_write_1h_micros_per_million',
   ];
   const seen = new Set<string>();
   for (const row of rows) {

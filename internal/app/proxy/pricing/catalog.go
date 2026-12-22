@@ -40,12 +40,12 @@ func CatalogMoney(in MoneyInput, provider string, model modelsdev.Model, fetched
 		if size > selectedThreshold && (total > int64(size) || (size == inclusiveThreshold && total == int64(size))) {
 			selectedThreshold = size
 			cost.Input, cost.Output = tier.Input, tier.Output
-			cost.CacheRead, cost.CacheWrite = tier.CacheRead, tier.CacheWrite
+			cost.CacheRead, cost.CacheWrite, cost.CacheWrite1h = tier.CacheRead, tier.CacheWrite, tier.CacheWrite1h
 		}
 	}
 	card := MoneyRate{Provider: in.Provider, Model: in.Model, Tier: in.Tier, Currency: "USD", Source: "models.dev/" + provider, AsOf: fetched.UTC().Format("2006-01-02")}
-	rates := []*float64{cost.Input, cost.Output, cost.CacheRead, cost.CacheWrite}
-	destinations := []**int64{&card.Input, &card.Output, &card.CacheRead, &card.CacheWrite}
+	rates := []*float64{cost.Input, cost.Output, cost.CacheRead, cost.CacheWrite, cost.CacheWrite1h}
+	destinations := []**int64{&card.Input, &card.Output, &card.CacheRead, &card.CacheWrite, &card.CacheWrite1h}
 	for i, rate := range rates {
 		converted, valid := catalogMicros(rate)
 		if !valid {
@@ -58,7 +58,13 @@ func CatalogMoney(in MoneyInput, provider string, model modelsdev.Model, fetched
 	}
 	money := CalculateMoney(in, []MoneyRate{card})
 	if money.Amount != nil && in.CacheWriteTokens > 0 {
-		money.Reason = "Cache writes use the catalog default rate; TTL-specific rates may differ."
+		switch {
+		case in.CacheWrite1hTokens == nil:
+			money.Reason = "Cache writes use the catalog default rate; TTL-specific rates may differ."
+		case *in.CacheWrite1hTokens > 0 && card.CacheWrite1h == nil:
+			money.Kind = "estimated_floor"
+			money.Reason = "models.dev has no one-hour cache-write price for this model; those writes use its default rate as a lower bound."
+		}
 	}
 	return money
 }

@@ -1375,6 +1375,15 @@ finished requests are not repriced. `TERM_LLM_OFFLINE` disables both kinds of
 refresh. Price details show the source and retrieval date. Missing rates/counts
 stay unknown; no fuzzy matching, automatic FX or invented invoice charges.
 
+Anthropic charges more to cache a prompt for one hour than for five minutes.
+When a response reports how its cache writes split between the two, each part is
+priced at its own published rate. If models.dev has no one-hour price for the
+model, the cost is shown as **At least**, with those writes at the default rate.
+If the response reports only a total, all of it uses the default rate and Price
+details says so. In your own price cards, set the optional
+`cache_write_1h_micros_per_million`; without it, `cache_write_micros_per_million`
+covers every write.
+
 For account-backed ChatGPT plans, the API-equivalent estimate uses the exact
 response model and the service tier requested by the client. The ChatGPT
 backend can report `default` even on Fast (`priority` or `fast`) and Ultrafast
@@ -1419,8 +1428,7 @@ unsupported responses get no estimate; old requests are not repriced.
 Subscription activity is valued at the API rate when a stored **API-equivalent
 estimate** is available. The Home Cost graph includes these estimates and shows
 the plan portion in each bar's breakdown. They do not count as actual spending
-or budget usage. Cache writes use the catalog's published default rate;
-TTL-specific prices may differ, as noted in Price details. Unsupported service
+or budget usage. Unsupported service
 tiers remain unpriced. Expand **Plan estimates at API rates** on Home for today
 and month-to-date totals, coverage, and **Price details**.
 Historic estimates keep their original price; old unpriced history is not
@@ -1493,7 +1501,7 @@ service tier can rule out a Lyria estimate. Metadata history/export includes no
 new prompts, bodies, tool names/schemas, cache keys, or upstream identifiers.
 
 Thinking is included in OpenAI output counts, but additional to Gemini candidate
-output. Cache-write TTL subcounts are not added to their parent. Unknown counts
+output. Cache-write TTL subcounts are part of their parent, not added to it. Unknown counts
 are not zero, partial counts remain lower bounds, and **First byte** is not TTFT.
 WebSocket request-setting correlation and token-rate measurements are not supported.
 

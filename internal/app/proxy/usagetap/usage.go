@@ -387,6 +387,7 @@ func (p *Parser) message(o object) {
 			}
 		}
 	}
+	u.CacheWrite1h = oneHourWrites(m, u.CacheWrite, p.usage)
 	// Thinking tokens are an optional cumulative breakdown of output, not an
 	// additional billable counter. Keep a prior breakdown only if the total
 	// hasn't changed and the provider hasn't supplied an invalid replacement.
@@ -401,6 +402,26 @@ func (p *Parser) message(o object) {
 		p.set(u)
 	}
 }
+
+// oneHourWrites reads Anthropic's cache-lifetime breakdown of total. It is used
+// only when both parts are reported and add up; an earlier breakdown survives
+// events that omit it while the total stands.
+func oneHourWrites(usage object, total int64, previous Usage) *int64 {
+	raw, present := usage["cache_creation"]
+	if !present || isJSONNull(raw) {
+		if total != previous.CacheWrite {
+			return nil
+		}
+		return previous.CacheWrite1h
+	}
+	split := obj(raw)
+	short, long := count(split, "ephemeral_5m_input_tokens"), count(split, "ephemeral_1h_input_tokens")
+	if total <= 0 || short < 0 || long < 0 || long > total || short != total-long {
+		return nil
+	}
+	return &long
+}
+
 func (p *Parser) gemini(o object) {
 	if p.geminiWrapped {
 		o = obj(o["response"])

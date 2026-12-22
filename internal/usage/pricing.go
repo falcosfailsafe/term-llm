@@ -30,6 +30,10 @@ type ModelPricing struct {
 	CacheCreationCostAbove200k  float64 `json:"cache_creation_input_token_cost_above_200k_tokens"`
 	CacheReadCostAbove200k      float64 `json:"cache_read_input_token_cost_above_200k_tokens"`
 
+	// One-hour cache-write prices, zero when the source publishes none.
+	CacheCreation1hCost          float64 `json:"cache_creation_input_token_cost_above_1hr"`
+	CacheCreation1hCostAbove200k float64 `json:"cache_creation_input_token_cost_above_1hr_above_200k_tokens"`
+
 	// TieredThreshold overrides the legacy 200K threshold. WholeRequestTier
 	// means crossing the threshold reprices every token in the request rather
 	// than only tokens above the threshold (the GPT-5.6 pricing contract).
@@ -548,8 +552,22 @@ func (p *PricingFetcher) CalculateCost(entry UsageEntry) (float64, error) {
 }
 
 // oneHourCacheWriteInputMultiple is Claude's price for a one-hour cache write,
-// relative to ordinary input. Price tables only list the five-minute rate.
+// relative to ordinary input. It stands in where a price source, such as the
+// bundled table, lists only the five-minute rate.
 const oneHourCacheWriteInputMultiple = 2
+
+// oneHourWriteCosts returns the base and long-context prices of a one-hour
+// cache write, preferring published prices over the multiple of input.
+func (p ModelPricing) oneHourWriteCosts() (base, above float64) {
+	base, above = p.CacheCreation1hCost, p.CacheCreation1hCostAbove200k
+	if base <= 0 {
+		base = p.InputCostPerToken * oneHourCacheWriteInputMultiple
+	}
+	if above <= 0 {
+		above = p.InputCostPerTokenAbove200k * oneHourCacheWriteInputMultiple
+	}
+	return base, above
+}
 
 // webSearchCostUSD is Anthropic's fee for each native web search, the same on
 // every model. The API reports how many ran, never what they cost. Verified
@@ -573,7 +591,9 @@ func calculateTokenCost(entry UsageEntry, pricing ModelPricing) float64 {
 		pricing.OutputCostPerTokenAbove200k = 0
 		pricing.CacheCreationCostAbove200k = 0
 		pricing.CacheReadCostAbove200k = 0
+		pricing.CacheCreation1hCostAbove200k = 0
 	}
+	oneHourWrite, oneHourWriteAbove := pricing.oneHourWriteCosts()
 	if pricing.WholeRequestTier {
 		threshold := pricing.TieredThreshold
 		if threshold <= 0 {
@@ -590,7 +610,7 @@ func calculateTokenCost(entry UsageEntry, pricing ModelPricing) float64 {
 		return float64(entry.InputTokens)*price(pricing.InputCostPerToken, pricing.InputCostPerTokenAbove200k) +
 			float64(entry.OutputTokens)*price(pricing.OutputCostPerToken, pricing.OutputCostPerTokenAbove200k) +
 			float64(shortWrites)*price(pricing.CacheCreationInputTokenCost, pricing.CacheCreationCostAbove200k) +
-			float64(oneHourWrites)*price(pricing.InputCostPerToken, pricing.InputCostPerTokenAbove200k)*oneHourCacheWriteInputMultiple +
+			float64(oneHourWrites)*price(oneHourWrite, oneHourWriteAbove) +
 			float64(entry.CacheReadTokens)*price(pricing.CacheReadInputTokenCost, pricing.CacheReadCostAbove200k)
 	}
 
@@ -616,11 +636,7 @@ func calculateTokenCost(entry UsageEntry, pricing ModelPricing) float64 {
 		pricing.CacheCreationInputTokenCost,
 		pricing.CacheCreationCostAbove200k,
 	)
-	cost += calculateTieredCost(
-		oneHourWrites,
-		pricing.InputCostPerToken,
-		pricing.InputCostPerTokenAbove200k,
-	) * oneHourCacheWriteInputMultiple
+	cost += calculateTieredCost(oneHourWrites, oneHourWrite, oneHourWriteAbove)
 
 	// Cache read tokens
 	cost += calculateTieredCost(

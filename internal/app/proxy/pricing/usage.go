@@ -24,6 +24,7 @@ func InputFromUsage(in MoneyInput, observed usagetap.ObservedUsage) MoneyInput {
 		in.UsageState = "unknown"
 		in.InputTokens, in.OutputTokens, in.CacheReadTokens, in.CacheWriteTokens = -1, -1, -1, -1
 	case usagetap.Messages, usagetap.Bedrock:
+		in.CacheWrite1hTokens = u.CacheWrite1h
 		if u.Source == usagetap.Partial {
 			if in.InputTokens < 0 {
 				in.InputTokens = 0

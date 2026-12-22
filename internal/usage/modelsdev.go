@@ -43,6 +43,7 @@ func modelsDevModelPricing(c modelsdev.Cost) (ModelPricing, bool) {
 		OutputCostPerToken:          output / perMillion,
 		CacheReadInputTokenCost:     read / perMillion,
 		CacheCreationInputTokenCost: write / perMillion,
+		CacheCreation1hCost:         modelsDevRate(c.CacheWrite1h) / perMillion,
 	}
 	for _, tier := range c.Tiers {
 		if tier.Tier.Type != "context" || tier.Tier.Size <= 0 {
@@ -52,6 +53,7 @@ func modelsDevModelPricing(c modelsdev.Cost) (ModelPricing, bool) {
 		pricing.OutputCostPerTokenAbove200k = modelsDevRate(tier.Output) / perMillion
 		pricing.CacheReadCostAbove200k = modelsDevRate(tier.CacheRead) / perMillion
 		pricing.CacheCreationCostAbove200k = modelsDevRate(tier.CacheWrite) / perMillion
+		pricing.CacheCreation1hCostAbove200k = modelsDevRate(tier.CacheWrite1h) / perMillion
 		pricing.TieredThreshold = tier.Tier.Size
 		pricing.WholeRequestTier = true
 		break

@@ -35,22 +35,25 @@ type Model struct {
 }
 
 // Cost is in USD per million tokens. Nil means unpublished, not free. In
-// particular CacheWrite is only the published baseline: no cache lifetime or
-// one-hour multiplier is inferred by this package.
+// particular CacheWrite is only the published baseline, and CacheWrite1h is set
+// only where models.dev publishes a one-hour price: this package never infers a
+// cache lifetime or a one-hour multiplier.
 type Cost struct {
-	Input      *float64 `json:"input,omitempty"`
-	Output     *float64 `json:"output,omitempty"`
-	CacheRead  *float64 `json:"cache_read,omitempty"`
-	CacheWrite *float64 `json:"cache_write,omitempty"`
-	Tiers      []Tier   `json:"tiers,omitempty"`
+	Input        *float64 `json:"input,omitempty"`
+	Output       *float64 `json:"output,omitempty"`
+	CacheRead    *float64 `json:"cache_read,omitempty"`
+	CacheWrite   *float64 `json:"cache_write,omitempty"`
+	CacheWrite1h *float64 `json:"cache_write_1h,omitempty"`
+	Tiers        []Tier   `json:"tiers,omitempty"`
 }
 
 type Tier struct {
-	Input      *float64     `json:"input,omitempty"`
-	Output     *float64     `json:"output,omitempty"`
-	CacheRead  *float64     `json:"cache_read,omitempty"`
-	CacheWrite *float64     `json:"cache_write,omitempty"`
-	Tier       TierBoundary `json:"tier"`
+	Input        *float64     `json:"input,omitempty"`
+	Output       *float64     `json:"output,omitempty"`
+	CacheRead    *float64     `json:"cache_read,omitempty"`
+	CacheWrite   *float64     `json:"cache_write,omitempty"`
+	CacheWrite1h *float64     `json:"cache_write_1h,omitempty"`
+	Tier         TierBoundary `json:"tier"`
 }
 
 type TierBoundary struct {
@@ -90,11 +93,11 @@ func validate(catalog Catalog) error {
 				continue
 			}
 			cost := entry.Cost
-			if !validRates(cost.Input, cost.Output, cost.CacheRead, cost.CacheWrite) {
+			if !validRates(cost.Input, cost.Output, cost.CacheRead, cost.CacheWrite, cost.CacheWrite1h) {
 				return fmt.Errorf("models.dev catalog has invalid rates for %s/%s", provider, model)
 			}
 			for _, tier := range cost.Tiers {
-				if !validRates(tier.Input, tier.Output, tier.CacheRead, tier.CacheWrite) {
+				if !validRates(tier.Input, tier.Output, tier.CacheRead, tier.CacheWrite, tier.CacheWrite1h) {
 					return fmt.Errorf("models.dev catalog has invalid tier rates for %s/%s", provider, model)
 				}
 			}
@@ -116,13 +119,28 @@ func validRates(rates ...*float64) bool {
 // injected client's transport, timeout and TLS settings. Empty/default endpoint
 // honors MODELS_DEV_BASE_URL; a nondefault endpoint is an explicit override.
 func Fetch(ctx context.Context, client *http.Client, endpoint string) (Catalog, error) {
-	if endpoint == "" || endpoint == DefaultURL {
-		base, err := providerhttp.EnvBaseURL("MODELS_DEV_BASE_URL", "https://models.dev")
+	if isDefaultEndpoint(endpoint) {
+		base, err := baseURL()
 		if err != nil {
 			return nil, err
 		}
 		endpoint = base + "/api.json"
 	}
+	body, err := get(ctx, client, endpoint)
+	if err != nil {
+		return nil, err
+	}
+	defer body.Close()
+	return Decode(body)
+}
+
+func isDefaultEndpoint(endpoint string) bool { return endpoint == "" || endpoint == DefaultURL }
+
+func baseURL() (string, error) {
+	return providerhttp.EnvBaseURL("MODELS_DEV_BASE_URL", "https://models.dev")
+}
+
+func get(ctx context.Context, client *http.Client, endpoint string) (io.ReadCloser, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, fmt.Errorf("create models.dev request: %w", err)
@@ -132,11 +150,11 @@ func Fetch(ctx context.Context, client *http.Client, endpoint string) (Catalog, 
 	if err != nil {
 		return nil, fmt.Errorf("fetch models.dev catalog: %w", err)
 	}
-	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		_ = resp.Body.Close()
 		return nil, fmt.Errorf("models.dev catalog: unexpected status %d", resp.StatusCode)
 	}
-	return Decode(resp.Body)
+	return resp.Body, nil
 }
 
 func cloneCatalog(catalog Catalog) Catalog {
@@ -160,11 +178,13 @@ func cloneModel(model Model) Model {
 		cost := *model.Cost
 		cost.Input, cost.Output = cloneRate(cost.Input), cloneRate(cost.Output)
 		cost.CacheRead, cost.CacheWrite = cloneRate(cost.CacheRead), cloneRate(cost.CacheWrite)
+		cost.CacheWrite1h = cloneRate(cost.CacheWrite1h)
 		cost.Tiers = append([]Tier(nil), cost.Tiers...)
 		for i := range cost.Tiers {
 			tier := &cost.Tiers[i]
 			tier.Input, tier.Output = cloneRate(tier.Input), cloneRate(tier.Output)
 			tier.CacheRead, tier.CacheWrite = cloneRate(tier.CacheRead), cloneRate(tier.CacheWrite)
+			tier.CacheWrite1h = cloneRate(tier.CacheWrite1h)
 		}
 		model.Cost = &cost
 	}

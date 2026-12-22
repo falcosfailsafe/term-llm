@@ -579,6 +579,7 @@ export interface ProxyMoneyRate {
   output_micros_per_million: number;
   cache_read_micros_per_million?: number;
   cache_write_micros_per_million?: number;
+  cache_write_1h_micros_per_million?: number;
 }
 export interface ProxyAPIEquivalent {
   kind: 'estimated' | 'estimated_floor' | 'unpriced' | 'unmeasured';
