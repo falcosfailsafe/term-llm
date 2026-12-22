@@ -148,6 +148,7 @@ export function projectSnapshot(
         ...(Number.isFinite(compactionSeq) ? { compactionSeq } : {}),
         ...(Number.isFinite(compactionCount) ? { compactionCount } : {}),
         ...(interruptState ? { interruptState } : {}),
+        ...(raw.error_type ? { errorType: String(raw.error_type) } : {}),
       } as Message;
     })
     .filter(Boolean);

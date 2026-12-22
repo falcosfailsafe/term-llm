@@ -60,7 +60,7 @@ export type ServeMentionSegment = { "text": string; "matched": boolean; };
 
 export type ServeMentionToken = { "start_utf16": number; "end_utf16": number; "query": string; "quoted": boolean; };
 
-export type ServeSessionActivity = { "id": string; "revision": number; "kind": string; "status": string; "started_at": number; "error"?: string; "message"?: string; "transcript_rev"?: number; };
+export type ServeSessionActivity = { "id": string; "revision": number; "kind": string; "status": string; "started_at": number; "error"?: string; "message"?: string; "transcript_rev"?: number; "automatic"?: boolean; };
 
 export type ServeShellCreateRequest = { "cols": number; "rows": number; };
 
@@ -80,7 +80,7 @@ export type SessionInterruptRequest = { "message": string; "content": unknown; "
 
 export type SessionMessageEntry = { "author"?: SessionAuthor; "id": number; "sequence": number; "role": string; "parts": (SessionMessagePartEntry)[] | null; "created_at": number; "compaction_tail"?: boolean; "client_message_id"?: string; "response_id"?: string; "assistant_segment_ordinal"?: number; "segment_start_sequence"?: number; "segment_end_sequence"?: number; };
 
-export type SessionMessagePartEntry = { "child_calls"?: (CoreCodeModeCallOutcome)[]; "reasoning_kind"?: string; "reasoning_title"?: string; "created_at"?: number; "type": string; "text"?: string; "skill_activation"?: CoreSkillActivationProvenance; "path_note"?: CorePathNoteProvenance; "job_notification"?: CoreJobNotificationProvenance; "diff_comment"?: CoreDiffComment; "model_swap"?: CoreModelSwapMarker; "tool_name"?: string; "tool_info"?: string; "tool_arguments"?: string; "tool_call_id"?: string; "tool_status"?: string; "duration_ms"?: number; "ask_user_summary"?: string; "image_url"?: string; "images"?: (string)[]; "media"?: (WebMediaEntry)[]; "tool_error"?: boolean; "guardian_reviews"?: (CoreGuardianReview)[]; "spawn_agent"?: ToolsSpawnAgentResult; "spawn_agent_tool_calls"?: number; "agent_session_ids"?: (string)[]; "agent_targets"?: (SessionactivityAgentTarget)[]; "mime_type"?: string; "file_url"?: string; "size_bytes"?: number; "kind"?: string; "width"?: number; "height"?: number; "content_parts"?: (Record<string, unknown> | null)[]; "parent_tool_call_id"?: string; };
+export type SessionMessagePartEntry = { "child_calls"?: (CoreCodeModeCallOutcome)[]; "reasoning_kind"?: string; "reasoning_title"?: string; "created_at"?: number; "type": string; "text"?: string; "skill_activation"?: CoreSkillActivationProvenance; "path_note"?: CorePathNoteProvenance; "job_notification"?: CoreJobNotificationProvenance; "diff_comment"?: CoreDiffComment; "model_swap"?: CoreModelSwapMarker; "compaction"?: CoreCompactionInfo; "tool_name"?: string; "tool_info"?: string; "tool_arguments"?: string; "tool_call_id"?: string; "tool_status"?: string; "duration_ms"?: number; "ask_user_summary"?: string; "image_url"?: string; "images"?: (string)[]; "media"?: (WebMediaEntry)[]; "tool_error"?: boolean; "guardian_reviews"?: (CoreGuardianReview)[]; "spawn_agent"?: ToolsSpawnAgentResult; "spawn_agent_tool_calls"?: number; "agent_session_ids"?: (string)[]; "agent_targets"?: (SessionactivityAgentTarget)[]; "mime_type"?: string; "file_url"?: string; "size_bytes"?: number; "kind"?: string; "width"?: number; "height"?: number; "content_parts"?: (Record<string, unknown> | null)[]; "parent_tool_call_id"?: string; };
 
 export type SessionMessagesResponse = { "lastResponseId"?: string; "messages": (SessionMessageEntry)[] | null; "has_more": boolean; "next_offset"?: number; "next_before_seq"?: number; "compaction_seq"?: number; "compaction_count"?: number; };
 
@@ -108,6 +108,12 @@ export type WebSessionMetrics = SessionActivityMetrics;
 
 export type AuthorshipSessionFields = { "created_by"?: SessionAuthor; "participants"?: (SessionAuthor)[]; "participant_count"?: number; };
 
+export type CompactionsDetails = { "raw": string; "turns"?: (CompactionsTurn)[]; "kept"?: CompactionsKept; };
+
+export type CompactionsKept = { "steps": number; "messages": number; "message_id"?: number; "prompt_id"?: number; };
+
+export type CompactionsTurn = { "message_id": number; "text": string; "bytes": number; "kept_bytes": number; "whole": number; "shortened": number; "left_out": number; };
+
 export type JobsRunStatus = string;
 
 export type JobsRunnerType = string;
@@ -127,6 +133,8 @@ export type HubStatus = { "reachable": boolean; "state": string; "latency_ms": n
 export type CoreCodeModeCallOutcome = { "arguments"?: unknown; "arguments_omitted"?: boolean; "call_id": string; "name": string; "status": string; "outcome": string; "error"?: string; "duration_ms"?: number; "isError"?: boolean; "guardian_reviews"?: (CoreGuardianReview)[]; };
 
 export type CoreCodeModeCellSummary = { "cell_id": string; "label"?: string; "status": string; "started_at": number; "elapsed_ms": number; "live": boolean; "has_more_output": boolean; "unsettled_calls": number; "waiting_calls"?: number; "error_code"?: string; "spawn_tool_call_id"?: string; };
+
+export type CoreCompactionInfo = { "kind": string; "before_tokens"?: number; "after_tokens"?: number; "model"?: string; "input_tokens"?: number; "output_tokens"?: number; };
 
 export type CoreDiffComment = { "id": string; "parent_id"?: string; "path": string; "scope"?: string; "side": string; "line": number; "file_change_seq": number; "line_text": string; "context_before"?: (CoreDiffCommentContextLine)[]; "context_after"?: (CoreDiffCommentContextLine)[]; "instruction": string; };
 

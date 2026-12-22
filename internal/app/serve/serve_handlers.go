@@ -1539,7 +1539,7 @@ func appendSessionMessageEventParts(entry *sessionMessageEntry, msg *session.Mes
 		copyMarker := marker
 		entry.Parts = append(entry.Parts, sessionMessagePartEntry{Type: "model_swap", Text: marker.DisplayText, ModelSwap: &copyMarker})
 	} else if marker, ok := llm.ParseRunErrorMarker(msg.ToLLMMessage()); ok {
-		entry.Parts = append(entry.Parts, sessionMessagePartEntry{Type: "error", Text: marker.Message})
+		entry.Parts = append(entry.Parts, sessionMessagePartEntry{Type: "error", Text: marker.Message, Kind: marker.ErrorType})
 	} else {
 		for _, p := range msg.Parts {
 			switch p.Type {

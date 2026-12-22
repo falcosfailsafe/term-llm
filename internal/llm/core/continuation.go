@@ -9,6 +9,7 @@ type TurnMetrics struct {
 	CachedInputTokens  int // Input tokens served from cache (cache read) this turn
 	CacheWriteTokens   int // Input tokens written to cache (cache creation) this turn
 	CacheWrite1hTokens int // Part of CacheWriteTokens written to a one-hour cache
+	WebSearchRequests  int // Provider-run searches billed per search this turn
 	ToolCalls          int // Number of tools executed this turn
 }
 
@@ -19,13 +20,14 @@ func (m *TurnMetrics) AddUsage(u Usage) {
 	m.CachedInputTokens += u.CachedInputTokens
 	m.CacheWriteTokens += u.CacheWriteTokens
 	m.CacheWrite1hTokens += u.CacheWrite1hTokens
+	m.WebSearchRequests += u.WebSearchRequests
 }
 
 // Usage returns the turn's billable counters.
 func (m TurnMetrics) Usage() Usage {
 	return Usage{
 		InputTokens: m.InputTokens, OutputTokens: m.OutputTokens, CachedInputTokens: m.CachedInputTokens,
-		CacheWriteTokens: m.CacheWriteTokens, CacheWrite1hTokens: m.CacheWrite1hTokens,
+		CacheWriteTokens: m.CacheWriteTokens, CacheWrite1hTokens: m.CacheWrite1hTokens, WebSearchRequests: m.WebSearchRequests,
 	}
 }
 

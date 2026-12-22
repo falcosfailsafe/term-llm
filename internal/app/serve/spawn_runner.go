@@ -884,6 +884,7 @@ func subagentEventFromLLM(event core.Event) tools.SubagentEvent {
 				OutputTokens:      event.Use.OutputTokens,
 				CachedInputTokens: event.Use.CachedInputTokens,
 				CacheWriteTokens:  event.Use.CacheWriteTokens,
+				WebSearchRequests: event.Use.WebSearchRequests,
 			}
 		}
 	}

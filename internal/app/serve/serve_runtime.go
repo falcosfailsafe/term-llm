@@ -17,6 +17,7 @@ import (
 	"github.com/term-llm/term-llm/internal/agents"
 	"github.com/term-llm/term-llm/internal/app/runtime"
 	"github.com/term-llm/term-llm/internal/app/serve/authorship"
+	"github.com/term-llm/term-llm/internal/app/serve/compactions"
 	"github.com/term-llm/term-llm/internal/app/serve/sessioninputs"
 	"github.com/term-llm/term-llm/internal/app/serve/sideweb"
 	"github.com/term-llm/term-llm/internal/app/serve/wire"
@@ -32,29 +33,28 @@ import (
 )
 
 type serveRuntime struct {
-	statsCompactionCB    func(*engine.CompactionResult)
-	activity             runtimeSessionActivity
-	stats                serveStats
-	admittedActivity     atomic.Int32     // synchronous owners, including setup and between-turn gaps
-	retiredInputs        atomic.Bool      // obsolete after committed input replacement
-	settings             *SessionSettings // immutable construction settings, for idle refresh replacement only
-	serveRuntimeSkills                    // effective skill selection and runtime-owned directory setup
-	inputs               atomic.Pointer[SessionInputSelection]
-	mu                   sync.Mutex
-	goalMu               sync.Mutex
-	interruptMu          sync.Mutex
-	steeringMutationMu   sync.Mutex
-	responseMu           sync.Mutex // guards lastResponseID and responseIDs
-	askUserMu            sync.Mutex
-	approvalMu           sync.Mutex
-	approvalModeMu       sync.Mutex
-	mcpManagerMu         sync.RWMutex
-	uiStateMu            sync.Mutex
-	compactionIdentityMu sync.Mutex
-	provider             core.Provider
-	providerKey          string
-	modelPolicy          modelpolicy.Policy
-	modelPolicyConfig    *config.Config
+	statsCompactionCB  func(*engine.CompactionResult)
+	activity           runtimeSessionActivity
+	stats              serveStats
+	admittedActivity   atomic.Int32     // synchronous owners, including setup and between-turn gaps
+	retiredInputs      atomic.Bool      // obsolete after committed input replacement
+	settings           *SessionSettings // immutable construction settings, for idle refresh replacement only
+	serveRuntimeSkills                  // effective skill selection and runtime-owned directory setup
+	inputs             atomic.Pointer[SessionInputSelection]
+	mu                 sync.Mutex
+	goalMu             sync.Mutex
+	interruptMu        sync.Mutex
+	steeringMutationMu sync.Mutex
+	responseMu         sync.Mutex // guards lastResponseID and responseIDs
+	askUserMu          sync.Mutex
+	approvalMu         sync.Mutex
+	approvalModeMu     sync.Mutex
+	mcpManagerMu       sync.RWMutex
+	uiStateMu          sync.Mutex
+	provider           core.Provider
+	providerKey        string
+	modelPolicy        modelpolicy.Policy
+	modelPolicyConfig  *config.Config
 	// swapCandidate marks the runtime a model swap is installing. It runs a
 	// provider the session row does not name until its first turn persists, so
 	// it must survive a status poll in that window. Request handlers read it
@@ -106,7 +106,7 @@ type serveRuntime struct {
 	responseCompletedCB    engine.ResponseCompletedCallback
 	turnCompletedCB        engine.TurnCompletedCallback
 	compactionCB           engine.CompactionCallback
-	pendingCompactions     []runtimeCompactionIdentity
+	pendingCompactions     compactions.Queue
 	pendingApprovals       map[string]*servePendingApproval
 	approvalEventFunc      func(event string, data map[string]any) error
 	approvalCtx            context.Context
@@ -129,40 +129,6 @@ type serveRuntime struct {
 
 func (rt *serveRuntime) timeGroundingEnabled() bool {
 	return rt != nil && rt.settings != nil && rt.settings.TimeGrounding
-}
-
-type runtimeCompactionIdentity struct {
-	sequence int
-	count    int
-}
-
-func (rt *serveRuntime) resetPendingCompactionIdentities() {
-	rt.compactionIdentityMu.Lock()
-	rt.pendingCompactions = nil
-	rt.compactionIdentityMu.Unlock()
-}
-
-func (rt *serveRuntime) recordPendingCompactionIdentity(sequence, count int) {
-	rt.compactionIdentityMu.Lock()
-	rt.pendingCompactions = append(rt.pendingCompactions, runtimeCompactionIdentity{sequence: sequence, count: count})
-	rt.compactionIdentityMu.Unlock()
-}
-
-// takePendingCompactionIdentity returns durable boundaries in callback order,
-// matching the ordered compaction events emitted immediately after each callback.
-func (rt *serveRuntime) takePendingCompactionIdentity() (sequence, count int, ok bool) {
-	if rt == nil {
-		return 0, 0, false
-	}
-	rt.compactionIdentityMu.Lock()
-	defer rt.compactionIdentityMu.Unlock()
-	if len(rt.pendingCompactions) == 0 {
-		return 0, 0, false
-	}
-	identity := rt.pendingCompactions[0]
-	rt.pendingCompactions[0] = runtimeCompactionIdentity{}
-	rt.pendingCompactions = rt.pendingCompactions[1:]
-	return identity.sequence, identity.count, true
 }
 
 type runtimeInterruptState struct {
@@ -1629,6 +1595,7 @@ func (rt *serveRuntime) runOnce(ctx context.Context, stateful bool, replaceHisto
 			markSessionChildrenSwept(ctx)
 		}
 	}()
+	rt.dismissFailedCompaction()
 	// Publish ownership immediately after this session's runtime is claimed.
 	// Hydration and persistence may block; they must not create a false idle
 	// window in which same-session boundary work can enter.
@@ -1795,7 +1762,7 @@ func (rt *serveRuntime) runOnce(ctx context.Context, stateful bool, replaceHisto
 	// replaces its in-flight request; without this callback serve/web would later
 	// rebuild snapshots from stale persistence.baseHistory/persistence.inputMessages/persistence.produced and
 	// resurrect the pre-compaction context.
-	rt.resetPendingCompactionIdentities()
+	rt.pendingCompactions.Reset()
 	rt.engine.SetCompactionCallback(func(cbCtx context.Context, result *engine.CompactionResult) error {
 		return persistence.applyCompaction(cbCtx, result)
 	})

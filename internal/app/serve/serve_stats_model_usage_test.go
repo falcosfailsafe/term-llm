@@ -53,7 +53,7 @@ func TestAppendRuntimeModelStatsIncludesSessionOwnModel(t *testing.T) {
 	stats.AddUsage(1000, 60, 20000, 500)
 	stats.AddGuardianUsageForModel("gpt-5.6-sol-high", 40, 12, 0, 0)
 	stats.AddHandoverUsageForModel("haiku", 90, 8, 0, 0)
-	stats.AddSubagentUsageForModel("haiku", 300, 25, 8000, 0)
+	stats.AddSubagentUsageForModel("haiku", core.Usage{InputTokens: 300, OutputTokens: 25, CachedInputTokens: 8000, CacheWriteTokens: 0})
 	calls, _ := stats.UsageCalls()
 
 	out := &serveStatsResponse{Scope: "runtime_local", Models: []serveStatsModel{}}

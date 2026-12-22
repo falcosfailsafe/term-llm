@@ -172,16 +172,7 @@ func (f *telegramReplyFinalizer) persistMetrics(ctx context.Context) {
 				}
 				// Attribute only after the aggregate bucket accepted the same
 				// tokens, so the per-model rows can never exceed it.
-				return f.manager.store.RecordModelUsage(storeCtx, f.sess.meta.ID, session.ModelUsage{
-					Model:             f.sess.meta.Model,
-					Kind:              session.ModelUsageMain,
-					InputTokens:       metrics.InputTokens,
-					OutputTokens:      metrics.OutputTokens,
-					CachedInputTokens: metrics.CachedInputTokens,
-					CacheWriteTokens:  metrics.CacheWriteTokens,
-					LLMTurns:          turns,
-					ToolCalls:         metrics.ToolCalls,
-				})
+				return f.manager.store.RecordModelUsage(storeCtx, f.sess.meta.ID, session.NewModelUsage(f.sess.meta.Model, session.ModelUsageMain, metrics.Usage(), turns, metrics.ToolCalls))
 			})
 		}
 		if total, count, window := f.sess.runtime.Engine.ContextEstimateSnapshot(); total > 0 {

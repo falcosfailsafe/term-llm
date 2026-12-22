@@ -162,10 +162,12 @@ type partSummary struct {
 		Filename  string
 		MediaType string
 	}
-	DiffComment *struct {
-		Path        string `json:"path"`
-		Instruction string `json:"instruction"`
-	}
+	DiffComment *diffCommentSummary
+}
+
+type diffCommentSummary struct {
+	Path        string `json:"path"`
+	Instruction string `json:"instruction"`
 }
 
 type partsCollector struct {
@@ -269,6 +271,20 @@ func projectFromJSON(partsJSON, textContent, clientMessageID string) (string, bo
 	}
 	snippet, visible := projectFromParts(parts, textContent, clientMessageID)
 	return snippet, visible, nil
+}
+
+// PromptSnippet returns the one-line text a user row shows in prompt
+// navigation. ok is false for rows the transcript hides.
+func PromptSnippet(parts []core.Part, textContent, clientMessageID string) (snippet string, ok bool) {
+	summaries := make([]partSummary, 0, len(parts))
+	for _, part := range parts {
+		summary := partSummary{Type: part.Type, Text: part.Text, PromptExcerpt: part.PromptExcerpt}
+		if comment := part.DiffComment; comment != nil {
+			summary.DiffComment = &diffCommentSummary{Path: comment.Path, Instruction: comment.Instruction}
+		}
+		summaries = append(summaries, summary)
+	}
+	return projectFromParts(summaries, textContent, clientMessageID)
 }
 
 func attachmentFallbackSnippet(images, files, diffComments int, firstDiffText, firstDiffPath string) (string, bool) {

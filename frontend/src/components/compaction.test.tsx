@@ -7,10 +7,11 @@ import type { ServeSessionActivity } from '../api/generated/types';
 import { initialProjection } from '../domain/response';
 import type { Session } from '../domain/types';
 import { AppStore } from '../stores/app-store';
+import { CompactionStatus } from './CompactionStatus';
 import { Composer } from './Composer';
 
 // Manual compaction blocks new response admission. Automatic compaction keeps
-// the active response and accepts queued steering behind the progress banner.
+// the active response and accepts queued steering while the transcript shows its progress.
 
 const config: AppConfig = {
   prefix: '/ui',
@@ -25,7 +26,7 @@ const config: AppConfig = {
   vapidKey: '',
 };
 
-const BANNER = 'Compacting conversation context…';
+const BANNER = 'Summarizing conversation…';
 const BUTTON = 'Compacting conversation context';
 
 type Deferred<T> = {
@@ -133,6 +134,7 @@ const createStore = () => {
 const renderComposer = (store: AppStore) => {
   render(
     <StoreContext.Provider value={store}>
+      <CompactionStatus />
       <Composer />
     </StoreContext.Provider>,
   );
@@ -169,13 +171,9 @@ const kickoffAndSettle = (store: AppStore, input: HTMLElement) =>
 const banner = () => screen.queryByText(BANNER);
 
 const expectBanner = () => {
-  const progress = screen.getByText(BANNER);
+  const progress = screen.getByText(BANNER).closest('[role="status"]');
   expect(progress).toHaveAttribute('role', 'status');
   expect(progress).toHaveAttribute('aria-live', 'polite');
-  expect(progress.querySelector('.compaction-status-spinner')).toHaveAttribute(
-    'aria-hidden',
-    'true',
-  );
 };
 
 /** Keyboard, button, store facade and engine entry points must all refuse. */

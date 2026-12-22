@@ -66,7 +66,7 @@ func PriceUsageCalls(calls []UsageCall, fallbackModel string) SessionStatsCostEs
 func PriceAggregateUsage(model string, u core.Usage) SessionStatsCostEstimate {
 	return priceUsageCalls([]UsageCall{{
 		Model: model, InputTokens: u.InputTokens, OutputTokens: u.OutputTokens,
-		CachedInputTokens: u.CachedInputTokens, CacheWriteTokens: u.CacheWriteTokens, CacheWrite1hTokens: u.CacheWrite1hTokens,
+		CachedInputTokens: u.CachedInputTokens, CacheWriteTokens: u.CacheWriteTokens, CacheWrite1hTokens: u.CacheWrite1hTokens, WebSearchRequests: u.WebSearchRequests,
 	}}, "", true)
 }
 
@@ -91,6 +91,7 @@ func priceUsageCalls(calls []UsageCall, fallbackModel string, aggregated bool) S
 			CacheReadTokens:    call.CachedInputTokens,
 			CacheWriteTokens:   call.CacheWriteTokens,
 			CacheWrite1hTokens: call.CacheWrite1hTokens,
+			WebSearchRequests:  call.WebSearchRequests,
 			Provider:           usage.ProviderTermLLM,
 			PreAggregated:      aggregated,
 		})

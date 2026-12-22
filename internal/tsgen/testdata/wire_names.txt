@@ -52,6 +52,9 @@ WebSelectedSessionEntry
 WebSessionEntry
 WebSessionMetrics
 AuthorshipSessionFields
+CompactionsDetails
+CompactionsKept
+CompactionsTurn
 JobsRunStatus
 JobsRunnerType
 JobsTriggerType
@@ -62,6 +65,7 @@ WirePreparePathNotesResponse
 HubStatus
 CoreCodeModeCallOutcome
 CoreCodeModeCellSummary
+CoreCompactionInfo
 CoreDiffComment
 CoreDiffCommentContextLine
 CoreGuardianReview

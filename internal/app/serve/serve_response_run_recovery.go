@@ -464,6 +464,9 @@ func (r *responseRun) appendRecoveryMessageRoleFieldsLocked(entry map[string]any
 			entry["segment_end_sequence"] = msg.SegmentEndSequence
 		}
 	}
+	if msg.ErrorType != "" {
+		entry["error_type"] = msg.ErrorType
+	}
 	if msg.Role == "compaction-boundary" {
 		if msg.CompactionEventSequence > 0 {
 			entry["compaction_sequence"] = msg.CompactionEventSequence
@@ -471,6 +474,7 @@ func (r *responseRun) appendRecoveryMessageRoleFieldsLocked(entry map[string]any
 		if msg.DurableCompactionSeq >= 0 {
 			entry["compaction_seq"] = msg.DurableCompactionSeq
 			entry["compaction_count"] = msg.CompactionCount
+			entry["compaction"] = msg.Compaction
 		}
 	}
 	if msg.Role == "model-swap" && msg.ModelSwap != nil {

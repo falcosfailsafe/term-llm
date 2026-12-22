@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/term-llm/term-llm/internal/llm/core"
+	"github.com/term-llm/term-llm/internal/llm/excerpt"
 	"github.com/term-llm/term-llm/internal/llm/mockprovider"
 	"github.com/term-llm/term-llm/internal/uploadstore"
 )
@@ -433,7 +434,7 @@ func TestAudioMediaSummarizesKinds(t *testing.T) {
 	if !strings.Contains(summary, "1 audio(s)") || strings.Contains(summary, "image(s)") {
 		t.Fatalf("summary=%q", summary)
 	}
-	mixed := compactMediaSummary([]core.MediaArtifact{audio, {MediaType: "image/png"}, {MediaType: "video/mp4"}, {MediaType: "text/html"}, {MediaType: "text/plain"}, {MediaType: "text/markdown"}})
+	mixed := excerpt.MediaSummary([]core.MediaArtifact{audio, {MediaType: "image/png"}, {MediaType: "video/mp4"}, {MediaType: "text/html"}, {MediaType: "text/plain"}, {MediaType: "text/markdown"}})
 	if strings.Join(mixed, ",") != "1 image(s),1 video(s),1 audio(s),1 HTML preview(s),2 text document(s)" {
 		t.Fatalf("mixed=%v", mixed)
 	}

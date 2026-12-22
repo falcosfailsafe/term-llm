@@ -2,6 +2,8 @@ package ui
 
 import (
 	"testing"
+
+	"github.com/term-llm/term-llm/internal/llm/core"
 	"time"
 
 	"github.com/term-llm/term-llm/internal/tools"
@@ -52,7 +54,7 @@ func TestSubagentUsageDoesNotChangeParentTimingOrContext(t *testing.T) {
 	s.AddUsage(10, 2, 0, 0)
 	start := time.Unix(100, 0)
 	s.requestStartAt(start)
-	s.AddSubagentUsageForModel("child", 30, 4, 50, 6)
+	s.AddSubagentUsageForModel("child", core.Usage{InputTokens: 30, OutputTokens: 4, CachedInputTokens: 50, CacheWriteTokens: 6})
 	if s.requestStartTime != start || s.lastInputTokens != 12 {
 		t.Fatal("child altered parent timing/context")
 	}
@@ -62,7 +64,7 @@ func TestSubagentUsageDoesNotChangeParentTimingOrContext(t *testing.T) {
 		t.Fatalf("lost child usage: %+v", s)
 	}
 	s = NewSessionStats()
-	s.AddSubagentUsageForModel("", 1, 1, 0, 0)
+	s.AddSubagentUsageForModel("", core.Usage{InputTokens: 1, OutputTokens: 1, CachedInputTokens: 0, CacheWriteTokens: 0})
 	if _, err := EstimateSessionStatsCost(s, "claude-sonnet-4-20250514"); err == nil {
 		t.Fatal("unknown child priced as parent")
 	}

@@ -201,7 +201,9 @@ func markNewCompactionTailRows(messages []Message) {
 	}
 }
 
-func markCompactionDisplayTails(messages []Message) []Message {
+// MarkCompactionDisplayTails returns messages with CompactionTail set on rows
+// that repeat earlier ones after a summary, for sessions saved without it.
+func MarkCompactionDisplayTails(messages []Message) []Message {
 	marked, _ := markCompactionDisplayTailsForPersistence(messages)
 	return marked
 }

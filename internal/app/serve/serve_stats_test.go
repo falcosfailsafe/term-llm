@@ -316,8 +316,8 @@ func TestServeStatsChildSinkDiscardAndActualModels(t *testing.T) {
 	}
 	// Pricing is independent of the preview or containing run's model.
 	want := ui.NewSessionStats()
-	want.AddSubagentUsageForModel("gpt-5.6-sol", 5, 0, 0, 0)
-	want.AddSubagentUsageForModel("gpt-5.6-luna", 2, 0, 0, 0)
+	want.AddSubagentUsageForModel("gpt-5.6-sol", core.Usage{InputTokens: 5, OutputTokens: 0, CachedInputTokens: 0, CacheWriteTokens: 0})
+	want.AddSubagentUsageForModel("gpt-5.6-luna", core.Usage{InputTokens: 2, OutputTokens: 0, CachedInputTokens: 0, CacheWriteTokens: 0})
 	price, err := ui.EstimateSessionStatsCost(want, "")
 	if err != nil {
 		t.Fatalf("price delegated usage: %v", err)

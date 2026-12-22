@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/term-llm/term-llm/internal/llm/core"
+	"github.com/term-llm/term-llm/internal/mediatype"
 )
 
 // ToolCallSummary describes a tool call in one short line.
@@ -163,4 +164,28 @@ func SingleLine(text string) string {
 		text = strings.ReplaceAll(text, "  ", " ")
 	}
 	return strings.TrimSpace(text)
+}
+
+// MediaSummary counts media by kind, such as "2 image(s)".
+func MediaSummary(media []core.MediaArtifact) []string {
+	counts := map[string]int{}
+	for _, item := range media {
+		mime := strings.ToLower(item.MediaType)
+		switch mime {
+		case "text/html":
+			counts["HTML preview"]++
+		case mediatype.MarkdownMIME, mediatype.PlainTextMIME:
+			counts["text document"]++
+		default:
+			kind, _, _ := strings.Cut(mime, "/")
+			counts[kind]++
+		}
+	}
+	var details []string
+	for _, kind := range []string{"image", "video", "audio", "HTML preview", "text document"} {
+		if counts[kind] > 0 {
+			details = append(details, fmt.Sprintf("%d %s(s)", counts[kind], kind))
+		}
+	}
+	return details
 }

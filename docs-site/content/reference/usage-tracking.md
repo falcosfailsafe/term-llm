@@ -35,6 +35,8 @@ Local history and estimated cost reporting are available for:
 
 Date, breakdown, and external-usage filters apply to these local records.
 
+Costs are estimates from token counts and list prices. For Claude's native web search, term-llm adds Anthropic's fee of $10 per 1,000 searches: the API reports how many searches ran, but not what they cost. Searches from before this was tracked aren't included. Claude Code records don't include the fee.
+
 ## OpenRouter account usage
 
 ```bash

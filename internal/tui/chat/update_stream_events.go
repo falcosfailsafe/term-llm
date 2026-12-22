@@ -142,7 +142,7 @@ func (m *Model) handleStreamUsage(msg streamEventMsg, ev ui.StreamEvent, state *
 		// timing; SessionStats intentionally does not count it as a call.
 		m.stats.AddRequestUsage(core.Usage{
 			InputTokens: inputTokens, OutputTokens: outputTokens, CachedInputTokens: cachedTokens,
-			CacheWriteTokens: writeTokens, CacheWrite1hTokens: min(max(0, ev.Write1hTokens), writeTokens),
+			CacheWriteTokens: writeTokens, CacheWrite1hTokens: min(max(0, ev.Write1hTokens), writeTokens), WebSearchRequests: ev.WebSearches,
 		})
 	}
 	if inputTokens > 0 || outputTokens > 0 || cachedTokens > 0 || writeTokens > 0 {

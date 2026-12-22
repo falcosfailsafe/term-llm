@@ -68,8 +68,7 @@
 }
 
 .voice-status-spinner,
-.live-status-spinner,
-.compaction-status-spinner {
+.live-status-spinner {
   width: 14px;
   height: 14px;
   border: 2px solid var(--border);
@@ -139,8 +138,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .voice-status-spinner,
-  .live-status-spinner,
-  .compaction-status-spinner {
+  .live-status-spinner {
     animation: none;
   }
 }
@@ -338,12 +336,6 @@
   background: color-mix(in srgb, var(--accent) 16%, var(--surface));
   border: 1px solid var(--accent);
   border-radius: var(--radius-md);
-}
-
-.compaction-status {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
 }
 
 .composer-icon-btn:disabled {

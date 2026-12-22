@@ -19,6 +19,7 @@ type UsageCall struct {
 	CacheWriteTokens  int
 	// CacheWrite1hTokens is the part of CacheWriteTokens billed at the one-hour rate.
 	CacheWrite1hTokens int
+	WebSearchRequests  int // provider-run searches billed per search
 	TTFT               time.Duration
 	GenerationTime     time.Duration
 	ObservedOutput     bool
@@ -161,7 +162,7 @@ func (s *SessionStats) addUsageAt(u core.Usage, now time.Time, recordPerformance
 		s.peakInputTokens = totalContext
 	}
 
-	call := UsageCall{Model: s.currentModel, InputTokens: input, OutputTokens: output, CachedInputTokens: cached, CacheWriteTokens: cacheWrite, CacheWrite1hTokens: u.CacheWrite1hTokens}
+	call := UsageCall{Model: s.currentModel, InputTokens: input, OutputTokens: output, CachedInputTokens: cached, CacheWriteTokens: cacheWrite, CacheWrite1hTokens: u.CacheWrite1hTokens, WebSearchRequests: u.WebSearchRequests}
 	if recordPerformance && s.activityDuration > 0 {
 		call.ObservedOutput = true
 		call.GenerationTime = s.activityDuration
@@ -203,6 +204,7 @@ func (s *SessionStats) AddCompactionUsageForModel(model string, u core.Usage) {
 		CachedInputTokens:  cached,
 		CacheWriteTokens:   cacheWrite,
 		CacheWrite1hTokens: u.CacheWrite1hTokens,
+		WebSearchRequests:  u.WebSearchRequests,
 		Compaction:         true,
 	})
 	s.CompactionInputTokens += input
@@ -510,7 +512,8 @@ func plural(n int, singular, plural string) string {
 }
 
 // AddSubagentUsageForModel includes delegated usage without changing parent context or timing.
-func (s *SessionStats) AddSubagentUsageForModel(model string, input, output, cached, cacheWrite int) {
+func (s *SessionStats) AddSubagentUsageForModel(model string, u core.Usage) {
+	input, output, cached, cacheWrite := u.InputTokens, u.OutputTokens, u.CachedInputTokens, u.CacheWriteTokens
 	if input == 0 && output == 0 && cached == 0 && cacheWrite == 0 {
 		return
 	}
@@ -519,5 +522,5 @@ func (s *SessionStats) AddSubagentUsageForModel(model string, input, output, cac
 	s.CachedInputTokens += cached
 	s.CacheWriteTokens += cacheWrite
 	s.LLMCallCount++
-	s.usageCalls = append(s.usageCalls, UsageCall{Model: strings.TrimSpace(model), InputTokens: input, OutputTokens: output, CachedInputTokens: cached, CacheWriteTokens: cacheWrite, Subagent: true})
+	s.usageCalls = append(s.usageCalls, UsageCall{Model: strings.TrimSpace(model), InputTokens: input, OutputTokens: output, CachedInputTokens: cached, CacheWriteTokens: cacheWrite, CacheWrite1hTokens: u.CacheWrite1hTokens, WebSearchRequests: u.WebSearchRequests, Subagent: true})
 }

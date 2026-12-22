@@ -18,6 +18,27 @@ type CompactionResult struct {
 	CompactedCount    int
 	Model             string     // Model used by the helper LLM call.
 	Usage             core.Usage // Token usage/cost of the helper LLM call that produced the summary.
+	Info              *core.CompactionInfo
+	size              func([]core.Message) int // Estimator behind Info's sizes.
+}
+
+// describe records what the compaction did on its summary message, once.
+func (r *CompactionResult) describe(kind string, before []core.Message, size func([]core.Message) int) {
+	if r == nil || r.Info != nil {
+		return
+	}
+	r.size = size
+	r.Info = core.AttachCompactionInfo(r.NewMessages, isInternalCompactionSummaryText, core.CompactionInfo{
+		Kind: kind, BeforeTokens: size(before), AfterTokens: size(r.NewMessages), Model: r.Model,
+		InputTokens: r.Usage.InputTokens + r.Usage.CachedInputTokens + r.Usage.CacheWriteTokens, OutputTokens: r.Usage.OutputTokens,
+	})
+}
+
+// measure updates the recorded size after context was restored to the result.
+func (r *CompactionResult) measure() {
+	if r != nil && r.Info != nil && r.size != nil {
+		r.Info.AfterTokens = r.size(r.ActiveMessages())
+	}
 }
 
 // EnsureCacheRoutingID returns the result's cache routing ID, generating one for callers

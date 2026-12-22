@@ -489,6 +489,7 @@ type Part struct {
 	PathNote                  *PathNoteProvenance        // Branch-context metadata; persisted but not sent to providers.
 	DiffComment               *DiffComment               // Inline-diff comment anchor; persisted but not sent to providers.
 	JobNotification           *JobNotificationProvenance // Queued-job completion metadata; persisted but not sent to providers.
+	Compaction                *CompactionInfo            `json:",omitempty"` // On a compaction summary's text; persisted but not sent to providers.
 }
 
 // DiffCommentContextLine preserves one exact nearby line from the diff that the

@@ -7,6 +7,7 @@ import (
 	"github.com/term-llm/term-llm/internal/session/cacherouting"
 	"github.com/term-llm/term-llm/internal/session/codecelldb"
 	"github.com/term-llm/term-llm/internal/session/modelevidence"
+	"github.com/term-llm/term-llm/internal/session/modelusagedb"
 	"github.com/term-llm/term-llm/internal/session/promptcachedb"
 	"github.com/term-llm/term-llm/internal/sqliteutil"
 )
@@ -17,7 +18,7 @@ import (
 // Increment when adding new migrations.
 const (
 	projectSchemaVersion = 47
-	schemaVersion        = 83
+	schemaVersion        = 84
 )
 
 var recentSessionMigrations = []migration{
@@ -31,6 +32,7 @@ var recentSessionMigrations = []migration{
 	{version: 81, description: "reserve compact per-parent agent handles", up: MigrateAgentHandlesV81},
 	{version: 82, description: "reserve compact per-session script cell IDs", up: codecelldb.MigrateV82},
 	{version: 83, description: "persist prompt cache lifetime settings and one-hour cache writes", up: promptcachedb.MigrateV83},
+	{version: 84, description: "count provider-run web searches", up: modelusagedb.MigrateV84},
 }
 
 // migration represents a schema migration.

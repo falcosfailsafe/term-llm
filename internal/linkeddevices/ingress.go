@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -244,6 +245,10 @@ func sessionReadAllowed(path string) bool {
 	case "messages", "state", "transcript", "transcript/bodies", "attention/unseen", "children", "activity",
 		"runtime/approvals", "code-cells", "diff-comments", "inspect", "inspect/bodies":
 		return true
+	}
+	if sequence, ok := strings.CutPrefix(suffix, "compactions/"); ok {
+		_, err := strconv.ParseUint(sequence, 10, 32)
+		return err == nil
 	}
 	return strings.HasPrefix(suffix, "skill-runs/")
 }

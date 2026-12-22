@@ -158,6 +158,7 @@ func (r *responseRun) applyRecoveryResponseCompaction(event string, payload map[
 		CompactionEventSequence: sequence,
 		DurableCompactionSeq:    responseRunIntValue(payload["compaction_seq"], -1),
 		CompactionCount:         responseRunIntValue(payload["compaction_count"], 0),
+		Compaction:              payload["compaction"],
 	})
 }
 
@@ -370,19 +371,21 @@ func (r *responseRun) applyRecoveryResponseCancelled(event string, payload map[s
 
 func (r *responseRun) applyRecoveryResponseFailed(event string, payload map[string]any) {
 	r.closeToolGroupLocked()
-	message := stringValue(mapValue(payload["error"])["message"])
-	if message == "" {
+	reason := mapValue(payload["error"])
+	if stringValue(reason["message"]) == "" {
 		// Older terminal payloads recorded the reason only on the response body.
-		message = stringValue(mapValue(mapValue(payload["response"])["error"])["message"])
+		reason = mapValue(mapValue(payload["response"])["error"])
 	}
+	message := stringValue(reason["message"])
 	if message == "" {
 		return
 	}
 	r.recoveryMessages = append(r.recoveryMessages, responseRunRecoveryMessage{
-		ID:      r.nextRecoveryMessageIDLocked("error"),
-		Role:    "error",
-		Content: []byte(message),
-		Created: time.Now().UnixMilli(),
+		ID:        r.nextRecoveryMessageIDLocked("error"),
+		Role:      "error",
+		Content:   []byte(message),
+		ErrorType: stringValue(reason["type"]),
+		Created:   time.Now().UnixMilli(),
 	})
 	r.currentAssistant = -1
 }

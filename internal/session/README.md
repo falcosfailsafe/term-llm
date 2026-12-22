@@ -181,3 +181,12 @@ session revisions. Forks copy the row.
 `session_model_usage.cache_write_1h_tokens` is the part of `cache_write_tokens`
 billed at the one-hour rate. Earlier rows keep zero, which is correct: nothing
 wrote one-hour caches before v83. Read-only opens of v82 report zero.
+
+## Web search counts (schema 84)
+
+`session_model_usage.web_search_requests` counts searches the provider ran
+itself and bills per search. Anthropic reports the count but no cost, so the fee
+is applied when usage is priced. Session rows only total tokens, so child session
+costs read this table too (`ChildWebSearches`). Earlier rows keep zero because
+their searches weren't recorded; their costs stay too low. Read-only opens of v83
+report zero.

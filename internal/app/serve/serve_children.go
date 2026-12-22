@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/term-llm/term-llm/internal/app/serve/sessionactivity"
-	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/session"
 	"github.com/term-llm/term-llm/internal/tools"
 )
@@ -158,6 +157,7 @@ func (s *serveServer) projectSessionChildren(ctx context.Context, parentID strin
 		return childProjection{}, fmt.Errorf("list child sessions: %w", err)
 	}
 	assignments := sessionactivity.ChildAssignments(ctx, s.store, parentID)
+	childUsage, searchesKnown := sessionactivity.ChildUsage(ctx, s.store, parentID)
 	sort.SliceStable(children, func(i, j int) bool {
 		if children[i].UpdatedAt.Equal(children[j].UpdatedAt) {
 			return children[i].ID < children[j].ID
@@ -187,10 +187,8 @@ func (s *serveServer) projectSessionChildren(ctx context.Context, parentID strin
 			StartedAt:         child.CreatedAt.UnixMilli(),
 			ApproximateTimes:  true,
 		}
-		item.CostUSD, item.CostPartial = aggregateCost(child.Model, core.Usage{
-			InputTokens: child.InputTokens, OutputTokens: child.OutputTokens,
-			CachedInputTokens: child.CachedInputTokens, CacheWriteTokens: child.CacheWriteTokens,
-		})
+		item.CostUSD, item.CostPartial = aggregateCost(child.Model, childUsage(child))
+		item.CostPartial = item.CostPartial || !searchesKnown
 		terminal := child.Status == session.StatusComplete || child.Status == session.StatusError || child.Status == session.StatusInterrupted
 		item.Label, item.Handle = assignments[child.ID].Label, assignments[child.ID].Handle
 		if spawn, ok := spawnProvenance[child.ID]; ok {

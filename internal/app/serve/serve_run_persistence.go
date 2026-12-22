@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/term-llm/term-llm/internal/app/serve/compactions"
 	"github.com/term-llm/term-llm/internal/app/serve/wire"
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/llm/engine"
@@ -338,7 +339,7 @@ func (p *serveRunPersistence) applyCompaction(cbCtx context.Context, result *eng
 	}
 	if session.HasCompactionBoundary(p.rt.sessionMeta) &&
 		(p.rt.sessionMeta.CompactionSeq != previousCompactionSeq || p.rt.sessionMeta.CompactionCount > previousCompactionCount) {
-		p.rt.recordPendingCompactionIdentity(p.rt.sessionMeta.CompactionSeq, p.rt.sessionMeta.CompactionCount)
+		p.rt.pendingCompactions.Add(compactions.Boundary{Sequence: p.rt.sessionMeta.CompactionSeq, Count: p.rt.sessionMeta.CompactionCount, Info: result.Info})
 	}
 	if !result.Usage.IsZero() {
 		p.addCompactionUsage(result.Usage)

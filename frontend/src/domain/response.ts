@@ -1,3 +1,4 @@
+import type { CoreCompactionInfo } from '../api/generated/types';
 import { publishedMediaKind } from './published-media';
 import { authorFrom } from './authors';
 import { parsePendingToolCalls } from './client-tools';
@@ -359,6 +360,7 @@ function appendNotice(
   event: ResponseEvent,
   content: string,
   role: Message['role'] = 'guardian-notice',
+  errorType = '',
 ): Message[] {
   return [
     ...messages,
@@ -368,8 +370,12 @@ function appendNotice(
       content,
       created: Date.now(),
       responseId: text(event.response_id),
+      ...(errorType ? { errorType } : {}),
     },
   ];
+}
+function eventErrorType(event: ResponseEvent): string {
+  return text((event.error as Record<string, unknown> | undefined)?.type);
 }
 function errorText(source: unknown): string {
   if (!source) return '';
@@ -857,6 +863,7 @@ export function reduceResponse(
             eventSequence: checked.sequence,
             compactionSeq: number(event.compaction_seq, -1),
             compactionCount: number(event.compaction_count, 0),
+            ...(event.compaction ? { compaction: event.compaction as CoreCompactionInfo } : {}),
           },
         ],
         phase: undefined,
@@ -1045,7 +1052,7 @@ export function reduceResponse(
           durableHandoff: event.durable_handoff === true,
         },
         pendingGuardian: {},
-        messages: appendNotice(messages, event, content, 'error'),
+        messages: appendNotice(messages, event, content, 'error', eventErrorType(event)),
         phase: undefined,
         modelSwap: undefined,
         retry: undefined,

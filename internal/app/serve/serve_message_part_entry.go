@@ -20,6 +20,7 @@ type sessionMessagePartEntry struct {
 	JobNotification     *core.JobNotificationProvenance `json:"job_notification,omitempty"`
 	DiffComment         *core.DiffComment               `json:"diff_comment,omitempty"`
 	ModelSwap           *core.ModelSwapMarker           `json:"model_swap,omitempty"`
+	Compaction          *core.CompactionInfo            `json:"compaction,omitempty"`
 	ToolName            string                          `json:"tool_name,omitempty"`
 	ToolInfo            string                          `json:"tool_info,omitempty"`
 	ToolArgs            string                          `json:"tool_arguments,omitempty"`

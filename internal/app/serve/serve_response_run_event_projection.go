@@ -228,12 +228,8 @@ func (s *serveServer) appendResponsePhase(runtime *serveRuntime, run *responseRu
 
 func (s *serveServer) appendResponseCompaction(runtime *serveRuntime, run *responseRun, state *responseRunStreamState, ev core.Event) error {
 	payload := map[string]any{}
-	if sequence, count, ok := runtime.takePendingCompactionIdentity(); ok {
-		// The durable sequence is the stable identity shared by the persisted
-		// summary and this ordered stream boundary. The web projection uses it
-		// to adopt the durable row at this exact event position.
-		payload["compaction_seq"] = sequence
-		payload["compaction_count"] = count
+	if runtime != nil {
+		payload = runtime.pendingCompactions.TakePayload()
 	}
 	return run.appendEvent("response.compaction", payload)
 }

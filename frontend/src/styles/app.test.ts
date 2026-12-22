@@ -94,10 +94,10 @@ describe('compaction progress styles', () => {
   it('shares the status spinner style and respects reduced motion', () => {
     const composerCSS = readFileSync(resolve(stylesRoot, 'features/composer.css'), 'utf8');
     expect(composerCSS).toMatch(
-      /\.voice-status-spinner,\s*\.live-status-spinner,\s*\.compaction-status-spinner\s*\{[^}]*animation: spin 0\.8s linear infinite;/,
+      /\.voice-status-spinner,\s*\.live-status-spinner\s*\{[^}]*animation: spin 0\.8s linear infinite;/,
     );
     expect(composerCSS).toMatch(
-      /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.voice-status-spinner,\s*\.live-status-spinner,\s*\.compaction-status-spinner\s*\{\s*animation: none;/,
+      /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.voice-status-spinner,\s*\.live-status-spinner\s*\{\s*animation: none;/,
     );
   });
 });

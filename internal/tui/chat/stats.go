@@ -703,7 +703,7 @@ func (m *Model) recordSubagentUsage(ctx context.Context, model string, u core.Us
 	if m.stats == nil {
 		m.stats = ui.NewSessionStats()
 	}
-	m.stats.AddSubagentUsageForModel(model, u.InputTokens, u.OutputTokens, u.CachedInputTokens, u.CacheWriteTokens)
+	m.stats.AddSubagentUsageForModel(model, u)
 	sessionID := sessionIDOf(m.sess)
 	if m.store != nil && sessionID != "" {
 		if err := m.store.UpdateMetrics(ctx, sessionID, 0, 0, u.InputTokens, u.OutputTokens, u.CachedInputTokens, u.CacheWriteTokens); err == nil {
@@ -726,7 +726,7 @@ func (m *Model) recordChildEventUsage(callID string, event tools.SubagentEvent) 
 		if model == "" && m.subagentTracker != nil {
 			model = m.subagentTracker.ResolvedModel(callID)
 		}
-		m.recordSubagentUsage(context.Background(), model, core.Usage{InputTokens: event.InputTokens, OutputTokens: event.OutputTokens, CachedInputTokens: event.CachedInputTokens, CacheWriteTokens: event.CacheWriteTokens})
+		m.recordSubagentUsage(context.Background(), model, core.Usage{InputTokens: event.InputTokens, OutputTokens: event.OutputTokens, CachedInputTokens: event.CachedInputTokens, CacheWriteTokens: event.CacheWriteTokens, WebSearchRequests: event.WebSearchRequests})
 	case tools.SubagentEventGuardian:
 		if event.Guardian != nil {
 			m.recordGuardianUsage(context.Background(), event.Guardian.Model, event.Guardian.Usage)

@@ -78,6 +78,7 @@ One line per root-module package, generated from package doc comments by `make d
 - `internal/app/serve/browserauth` — owns shared browser passkey authentication and native-client handoff for Web and Hub hosts.
 - `internal/app/serve/childlifecycle` — budgets and charges delegated-child lifecycle turns and acknowledges steering.
 - `internal/app/serve/commitops` — owns web Git commit workflows, operations and publish endpoints.
+- `internal/app/serve/compactions` — reports what a context compaction kept, for the web transcript.
 - `internal/app/serve/csp` — builds the web UI Content-Security-Policy, rewrites it for Hub proxying and records browser violation reports for Settings → Extensions.
 - `internal/app/serve/extasset` — serves enabled web extension assets from the current snapshot.
 - `internal/app/serve/extdbweb` — owns the lifetime and wire contract of enabled extension databases.

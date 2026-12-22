@@ -7,7 +7,6 @@ import (
 
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/llm/excerpt"
-	"github.com/term-llm/term-llm/internal/mediatype"
 )
 
 func compactToolResultSummary(result *core.ToolResult) string {
@@ -40,7 +39,7 @@ func compactToolResultSummary(result *core.ToolResult) string {
 		}
 	}
 	media := core.NormalizeMedia(result.Media, result.Images)
-	details = append(details, compactMediaSummary(media)...)
+	details = append(details, excerpt.MediaSummary(media)...)
 
 	content := core.ToolResultTextContent(result)
 	contentLen := runeLen(strings.TrimSpace(content))
@@ -828,27 +827,4 @@ func IsContextOverflowError(err error) bool {
 		}
 	}
 	return false
-}
-
-func compactMediaSummary(media []core.MediaArtifact) []string {
-	counts := map[string]int{}
-	for _, item := range media {
-		mime := strings.ToLower(item.MediaType)
-		switch mime {
-		case "text/html":
-			counts["HTML preview"]++
-		case mediatype.MarkdownMIME, mediatype.PlainTextMIME:
-			counts["text document"]++
-		default:
-			kind, _, _ := strings.Cut(mime, "/")
-			counts[kind]++
-		}
-	}
-	var details []string
-	for _, kind := range []string{"image", "video", "audio", "HTML preview", "text document"} {
-		if counts[kind] > 0 {
-			details = append(details, fmt.Sprintf("%d %s(s)", counts[kind], kind))
-		}
-	}
-	return details
 }

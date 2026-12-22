@@ -1942,6 +1942,7 @@ func (m *telegramSessionMgr) streamReplyContinuation(ctx context.Context, bot bo
 		turnMetrics.OutputTokens += metrics.OutputTokens
 		turnMetrics.CachedInputTokens += metrics.CachedInputTokens
 		turnMetrics.CacheWriteTokens += metrics.CacheWriteTokens
+		turnMetrics.WebSearchRequests += metrics.WebSearchRequests
 		turnCount++
 		assistantCapturedForTurnCB = false
 		producedMu.Unlock()

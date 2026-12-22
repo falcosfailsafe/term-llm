@@ -88,6 +88,7 @@ func (c *runCompactionController) apply(result *CompactionResult) bool {
 		c.lifecycle.end(errors.New("compaction produced no result"))
 		return false
 	}
+	result.describe(core.CompactionSummary, c.req.Messages, EstimateMessageTokens)
 	result.NewMessages = restoreToolDiscoveryReplay(result.NewMessages, collectToolDiscoveryReplay(c.req.Messages))
 	result.NewMessages = restorePersistentDeadline(result.NewMessages, c.req.Messages, c.req.Persistent)
 	result.NewMessages = preservePendingStallGuardNudge(result.NewMessages, c.req.Messages)

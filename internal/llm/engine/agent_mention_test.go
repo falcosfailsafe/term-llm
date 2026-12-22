@@ -3,6 +3,7 @@ package engine
 import (
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/llm/mockprovider"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -45,5 +46,19 @@ func TestPrepareProviderRequestStripsDiffCommentMetadata(t *testing.T) {
 	}
 	if original[0].Parts[0].Type != core.PartDiffComment || original[0].Parts[0].DiffComment == nil {
 		t.Fatalf("provider preparation mutated stored metadata: %#v", original)
+	}
+}
+
+// Provider state such as claude-bin's resume digest covers whole parts, so
+// display metadata must not reach it.
+func TestProjectProviderMessagesStripsCompactionInfo(t *testing.T) {
+	original := core.UserText("summary")
+	original.Parts[0].Compaction = &core.CompactionInfo{Kind: core.CompactionSummary}
+	got := ProjectProviderMessages([]core.Message{original}, false, true)
+	if want := []core.Message{core.UserText("summary")}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("projected = %#v, want %#v", got, want)
+	}
+	if original.Parts[0].Compaction == nil {
+		t.Fatal("projection changed the stored message")
 	}
 }

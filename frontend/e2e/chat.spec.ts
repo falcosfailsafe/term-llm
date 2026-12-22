@@ -2187,13 +2187,16 @@ test('polls accepted compaction after reload and keeps the draft editable but un
   const input = page.getByRole('textbox', { name: 'Message', exact: true });
   await input.fill('/compact');
   await input.press('Enter');
-  const banner = page.locator('.compaction-status');
+  const banner = page.locator('.compaction-running');
   const button = page.getByRole('button', { name: 'Compacting conversation context', exact: true });
   await expect(banner).toBeVisible();
   await expect(button).toBeDisabled();
-  await expect(page.locator('.compaction-status-spinner')).toHaveCSS('animation-name', 'spin');
+  await expect(banner.locator('.compaction-icon')).toHaveCSS(
+    'animation-name',
+    'compaction-squeeze',
+  );
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await expect(page.locator('.compaction-status-spinner')).toHaveCSS('animation-name', 'none');
+  await expect(banner.locator('.compaction-icon')).toHaveCSS('animation-name', 'none');
   await input.fill('Keep this draft');
   await input.press('Control+Enter');
   await expect(input).toHaveValue('Keep this draft');

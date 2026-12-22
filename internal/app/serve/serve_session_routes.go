@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/term-llm/term-llm/internal/app/serve/compactions"
 	"github.com/term-llm/term-llm/internal/app/serve/mcpweb"
 	"github.com/term-llm/term-llm/internal/app/serve/wire"
 	"github.com/term-llm/term-llm/internal/session"
@@ -335,6 +336,11 @@ func (s *serveServer) routeSessionResources(w http.ResponseWriter, r *http.Reque
 			return true
 		}
 		s.branchFeature().HandleCreateSessionBranch(w, r, sessionID)
+		return true
+	}
+
+	if sequence, ok := strings.CutPrefix(suffix, "compactions/"); ok {
+		compactions.HandleDetails(w, r, s.store, sessionID, sequence)
 		return true
 	}
 

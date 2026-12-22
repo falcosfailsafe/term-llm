@@ -1,4 +1,4 @@
-import type { CorePathNoteProvenance } from '../api/generated/types';
+import type { CoreCompactionInfo, CorePathNoteProvenance } from '../api/generated/types';
 
 export interface Author {
   id: string;
@@ -212,6 +212,10 @@ export interface Message {
   /** Session sequence where post-compaction context begins. */
   compactionSeq?: number;
   compactionCount?: number;
+  /** What a compaction did, when the server recorded it. */
+  compaction?: CoreCompactionInfo;
+  /** The server's classification of a failed response. */
+  errorType?: string;
   /** The server flagged this summary's replay tail, so no heuristic is needed. */
   authoritativeTailSuppressed?: boolean;
   boundaryId?: string;

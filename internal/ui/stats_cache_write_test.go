@@ -28,3 +28,25 @@ func TestSessionStatsPriceOneHourCacheWrites(t *testing.T) {
 		t.Fatalf("event = %+v", event)
 	}
 }
+
+func TestSessionStatsPriceWebSearches(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	usage := core.Usage{InputTokens: 1_000_000, WebSearchRequests: 2}
+	stats := NewSessionStats()
+	stats.SetModel("claude-opus-5")
+	stats.AddRequestUsage(usage)
+	stats.AddSubagentUsageForModel("claude-opus-5", usage)
+	cost, err := EstimateSessionStatsCost(stats, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if math.Abs(cost-10.04) > 1e-9 { // two requests: $5 of input and two 1-cent searches each
+		t.Fatalf("cost = %g, want 10.04", cost)
+	}
+	if got := PriceAggregateUsage("claude-opus-5", usage).CostUSD; math.Abs(got-5.02) > 1e-9 {
+		t.Fatalf("aggregate cost = %g, want 5.02", got)
+	}
+	if event := UsageEvent(usage); event.WebSearches != 2 {
+		t.Fatalf("event = %+v", event)
+	}
+}

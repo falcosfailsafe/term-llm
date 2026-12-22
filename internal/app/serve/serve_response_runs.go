@@ -46,6 +46,7 @@ type responseRunRecoveryMessage struct {
 	ID                      string
 	Role                    string
 	Content                 []byte
+	ErrorType               string
 	Created                 int64
 	Tools                   []responseRunRecoveryTool
 	Attachments             []map[string]any
@@ -61,6 +62,7 @@ type responseRunRecoveryMessage struct {
 	CompactionEventSequence int64
 	DurableCompactionSeq    int
 	CompactionCount         int
+	Compaction              any
 	ModelSwap               *core.ModelSwapMarker
 	EventSequence           int64
 }

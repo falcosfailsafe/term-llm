@@ -22,7 +22,7 @@ func BenchmarkMarkCompactionDisplayTailsLargeCompactedTranscript(b *testing.B) {
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		marked := markCompactionDisplayTails(messages)
+		marked := MarkCompactionDisplayTails(messages)
 		if !marked[ackIdx].CompactionTail || !marked[len(marked)-1].CompactionTail {
 			b.Fatalf("expected ack and duplicate tail rows to be hidden from display")
 		}

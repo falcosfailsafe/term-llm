@@ -344,7 +344,7 @@ func (rt *serveRuntime) recordHelperStats(kind, model string, u core.Usage) {
 		a.handoverUsage.Add(u)
 		a.handoverCalls++
 	case "subagent":
-		a.stats.AddSubagentUsageForModel(model, u.InputTokens, u.OutputTokens, u.CachedInputTokens, u.CacheWriteTokens)
+		a.stats.AddSubagentUsageForModel(model, u)
 	}
 }
 func (rt *serveRuntime) recordSubagentStats(id string, e tools.SubagentEvent) {
@@ -370,7 +370,7 @@ func (rt *serveRuntime) recordSubagentStats(id string, e tools.SubagentEvent) {
 		if model == "" {
 			model = t.ResolvedModel(id)
 		}
-		a.stats.AddSubagentUsageForModel(model, e.InputTokens, e.OutputTokens, e.CachedInputTokens, e.CacheWriteTokens)
+		a.stats.AddSubagentUsageForModel(model, core.Usage{InputTokens: e.InputTokens, OutputTokens: e.OutputTokens, CachedInputTokens: e.CachedInputTokens, CacheWriteTokens: e.CacheWriteTokens, WebSearchRequests: e.WebSearchRequests})
 	case tools.SubagentEventGuardian:
 		if e.Guardian != nil {
 			t.HandleGuardianEvent(id, *e.Guardian)
@@ -467,21 +467,21 @@ func (a *modelStatsAccumulator) addUsage(model string, kind session.ModelUsageKi
 	a.kinds[row.Model][kind] = true
 	a.costs[row.Model] = append(a.costs[row.Model], ui.UsageCall{
 		Model: row.Model, InputTokens: u.InputTokens, OutputTokens: u.OutputTokens,
-		CachedInputTokens: u.CachedInputTokens, CacheWriteTokens: u.CacheWriteTokens, CacheWrite1hTokens: u.CacheWrite1hTokens,
+		CachedInputTokens: u.CachedInputTokens, CacheWriteTokens: u.CacheWriteTokens, CacheWrite1hTokens: u.CacheWrite1hTokens, WebSearchRequests: u.WebSearchRequests,
 	})
 }
 
 func callUsage(call ui.UsageCall) core.Usage {
 	return core.Usage{
 		InputTokens: call.InputTokens, OutputTokens: call.OutputTokens, CachedInputTokens: call.CachedInputTokens,
-		CacheWriteTokens: call.CacheWriteTokens, CacheWrite1hTokens: call.CacheWrite1hTokens,
+		CacheWriteTokens: call.CacheWriteTokens, CacheWrite1hTokens: call.CacheWrite1hTokens, WebSearchRequests: call.WebSearchRequests,
 	}
 }
 
 func entryUsage(entry session.ModelUsage) core.Usage {
 	return core.Usage{
 		InputTokens: entry.InputTokens, OutputTokens: entry.OutputTokens, CachedInputTokens: entry.CachedInputTokens,
-		CacheWriteTokens: entry.CacheWriteTokens, CacheWrite1hTokens: entry.CacheWrite1hTokens,
+		CacheWriteTokens: entry.CacheWriteTokens, CacheWrite1hTokens: entry.CacheWrite1hTokens, WebSearchRequests: entry.WebSearchRequests,
 	}
 }
 

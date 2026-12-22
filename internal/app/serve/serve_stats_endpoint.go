@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/term-llm/term-llm/internal/app/serve/sessionactivity"
 	"github.com/term-llm/term-llm/internal/llm"
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/llm/engine"
@@ -361,12 +362,10 @@ func (s *serveServer) delegatedCost(ctx context.Context, parentID string) sessio
 		log.Printf("[serve] child session cost unavailable for %s: %v", parentID, err)
 		return sessionDelegatedCost{Partial: true}
 	}
-	var total sessionDelegatedCost
+	childUsage, searchesKnown := sessionactivity.ChildUsage(ctx, s.store, parentID)
+	total := sessionDelegatedCost{Partial: !searchesKnown}
 	for _, child := range children {
-		cost, partial := aggregateCost(child.Model, core.Usage{
-			InputTokens: child.InputTokens, OutputTokens: child.OutputTokens,
-			CachedInputTokens: child.CachedInputTokens, CacheWriteTokens: child.CacheWriteTokens,
-		})
+		cost, partial := aggregateCost(child.Model, childUsage(child))
 		if cost != nil {
 			total.CostUSD += *cost
 		}

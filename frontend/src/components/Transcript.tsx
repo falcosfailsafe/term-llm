@@ -41,6 +41,8 @@ import {
 } from './transcript-media';
 import { lazyComponent } from './lazyComponent';
 import { Icon, type IconName } from './Icon';
+import { CompactionDivider, LazyCompactionStatus, LazyHistoryTooLarge } from './CompactionDivider';
+import { HISTORY_TOO_LARGE } from '../domain/compaction';
 import { formatAttachmentSize } from '../domain/attachments';
 import { copyText } from '../platform/clipboard';
 import { rebaseHubAssetURL } from '../app/config';
@@ -1112,31 +1114,9 @@ const MessageRow = memo(function MessageRow({
       </div>
     );
   if (message.role === 'compaction' || message.role === 'compaction-boundary')
-    return (
-      <article
-        class="message compaction-boundary"
-        data-message-id={message.id}
-        data-durable-id={message.durableRowId}
-      >
-        <div class="message-body">
-          <button
-            type="button"
-            class="compaction-toggle"
-            onClick={() => setExpanded(!expanded)}
-            aria-expanded={expanded}
-          >
-            <Icon name="compact" class="compaction-icon" />
-            <span>
-              {message.content || 'Context compacted'}
-              {message.lineCount ? ` · ${message.lineCount} lines` : ''}
-            </span>
-          </button>
-          {expanded && message.rawContent && (
-            <Markdown value={message.rawContent} className="compaction-raw markdown-body" />
-          )}
-        </div>
-      </article>
-    );
+    return <CompactionDivider message={message} />;
+  if (message.role === 'error' && message.errorType === HISTORY_TOO_LARGE)
+    return <LazyHistoryTooLarge message={message} />;
   if (message.role === 'job-notice') {
     const status = String(message.status || 'finished');
     const failed = !['succeeded', 'completed', 'complete'].includes(status);
@@ -1661,6 +1641,9 @@ export function Transcript() {
     store.thinking.visible(activeOutput),
   );
   const livenessUnknown = store.runLivenessUnknown.value;
+  const compacting = store.runEngine.compacting.value;
+  const compaction = store.sessionStore.activity.snapshots.value[sessionId || ''];
+  const compactionFailed = compaction?.status === 'failed' && !compaction.automatic;
   const showActivity = Boolean(
     store.streaming.value &&
     !livenessUnknown &&
@@ -1866,7 +1849,8 @@ export function Transcript() {
         {!jumpWindow && sessionId && store.branchStore.notesJobs.value.has(sessionId) && (
           <PathNotesPending sessionId={sessionId} />
         )}
-        {!jumpWindow && activeRun?.phase && (
+        {!jumpWindow && (compacting || compactionFailed) && <LazyCompactionStatus />}
+        {!jumpWindow && activeRun?.phase && !compacting && (
           <div class="message phase transient" role="status">
             {activeRun.phase}
           </div>
@@ -1884,7 +1868,7 @@ export function Transcript() {
             <span class="streaming-indicator-text">{livenessText}</span>
           </div>
         )}
-        {!jumpWindow && showActivity && activity && (
+        {!jumpWindow && showActivity && activity && !compacting && (
           <div
             class={`streaming-indicator streaming-indicator-${activity.kind}`}
             role={activity.kind === 'thinking' ? undefined : 'status'}

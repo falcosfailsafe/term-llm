@@ -15,7 +15,9 @@ const (
 	minExtractBytes     = 4_000
 	maxExtractBytes     = 120_000
 
-	condensedHistoryNote = `term-llm shortened this conversation because it was too large to send in full. No model wrote this summary: older messages are excerpted in <PREVIOUS_TURNS>, and recent messages follow it.
+	// CondensedHistoryPrefix starts every condensed history's note.
+	CondensedHistoryPrefix = "term-llm shortened this conversation"
+	condensedHistoryNote   = CondensedHistoryPrefix + ` because it was too large to send in full. No model wrote this summary: older messages are excerpted in <PREVIOUS_TURNS>, and recent messages follow it.
 Older tool output was shortened or left out. Re-read files when you need exact details, and do not repeat work the messages show as finished.
 Continue with the latest user message.`
 	condensedHistoryWarning = core.WarningPhasePrefix + "This conversation is too large to resend in full; continuing from a condensed transcript."
@@ -53,9 +55,8 @@ func (c *runCompactionController) condense(tooLarge *core.HistoryTooLargeError) 
 		return true, c.send.Send(core.Event{Type: core.EventPhase, Text: freshSessionWarning})
 	}
 	if result := env.CondenseHistory(c.req.Messages, budget); result != nil {
-		c.lifecycle.begin()
+		// No model runs, so there is no work worth reporting as in progress.
 		if err := c.send.Send(core.Event{Type: core.EventPhase, Text: condensedHistoryWarning}); err != nil {
-			c.lifecycle.end(err)
 			return false, err
 		}
 		if c.apply(result) {
@@ -110,13 +111,15 @@ func (e CompactionEnv) CondenseHistory(messages []core.Message, budget int) *Com
 	if core.EstimateReplayTokens(condensed) >= core.EstimateReplayTokens(messages) {
 		return nil
 	}
-	return &CompactionResult{
+	result := &CompactionResult{
 		Summary:        summary,
 		CacheRoutingID: newCacheRoutingID(),
 		NewMessages:    condensed,
 		OriginalCount:  len(messages),
 		CompactedCount: len(condensed),
 	}
+	result.describe(core.CompactionCondensed, messages, core.EstimateReplayTokens)
+	return result
 }
 
 func compactionSummaryBody(text string) (string, bool) {

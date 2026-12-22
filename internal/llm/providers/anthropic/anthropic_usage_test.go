@@ -16,8 +16,15 @@ func TestStreamUsageTotals(t *testing.T) {
 		"native search bills every model call but keeps the prompt as context": {
 			start:    `{"input_tokens":3336,"cache_creation_input_tokens":424,"cache_read_input_tokens":2115,"output_tokens":2}`,
 			delta:    `{"input_tokens":3338,"cache_creation_input_tokens":14445,"cache_read_input_tokens":4654,"output_tokens":100,"server_tool_use":{"web_search_requests":1,"web_fetch_requests":0}}`,
-			want:     core.Usage{InputTokens: 3338, CacheWriteTokens: 14445, CachedInputTokens: 4654, OutputTokens: 100, ContextTokens: 5975},
+			want:     core.Usage{InputTokens: 3338, CacheWriteTokens: 14445, CachedInputTokens: 4654, OutputTokens: 100, WebSearchRequests: 1, ContextTokens: 5975},
 			baseline: 5975,
+		},
+		// Recorded from the live API; it reports how many searches ran, not a cost.
+		"two native searches": {
+			start:    `{"input_tokens":4,"cache_creation_input_tokens":3779,"cache_read_input_tokens":0,"output_tokens":2}`,
+			delta:    `{"input_tokens":6,"cache_creation_input_tokens":22285,"cache_read_input_tokens":3779,"output_tokens":954,"server_tool_use":{"web_search_requests":2,"web_fetch_requests":0}}`,
+			want:     core.Usage{InputTokens: 6, CacheWriteTokens: 22285, CachedInputTokens: 3779, OutputTokens: 954, WebSearchRequests: 2, ContextTokens: 4737},
+			baseline: 4737,
 		},
 		"native fetch": {
 			start:    `{"input_tokens":4,"cache_creation_input_tokens":4433}`,

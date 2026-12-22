@@ -291,5 +291,9 @@ func responseRunErrorType(err error) string {
 	case errors.Is(err, errServeSessionPersistence):
 		return "server_error"
 	}
+	var tooLarge *core.HistoryTooLargeError
+	if errors.As(err, &tooLarge) {
+		return "history_too_large"
+	}
 	return "invalid_request_error"
 }

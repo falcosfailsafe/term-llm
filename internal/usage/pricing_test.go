@@ -478,3 +478,27 @@ func TestOneHourCacheWritesCostTwiceTheInputPrice(t *testing.T) {
 		}
 	}
 }
+
+func TestWebSearchesAddAFlatFee(t *testing.T) {
+	fetcher := NewPricingFetcher()
+	fetcher.cacheDir = t.TempDir()
+	fetcher.httpClient = nil
+	for _, aggregated := range []bool{false, true} {
+		// Sonnet 4.5 is priced per whole request, Opus per counter.
+		for _, model := range []string{"opus", "claude-sonnet-4-5"} {
+			entry := UsageEntry{Model: model, InputTokens: 1_000, PreAggregated: aggregated}
+			tokens, err := fetcher.CalculateCostLocal(entry)
+			if err != nil {
+				t.Fatal(err)
+			}
+			entry.WebSearchRequests = 3
+			cost, err := fetcher.CalculateCostLocal(entry)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if math.Abs(cost-tokens-0.03) > 1e-12 {
+				t.Fatalf("%s aggregated=%v: 3 searches added %g, want 0.03", model, aggregated, cost-tokens)
+			}
+		}
+	}
+}

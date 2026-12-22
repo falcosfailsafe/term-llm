@@ -1,0 +1,269 @@
+/* What a compaction kept, loaded when its divider first opens. */
+
+.compaction-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  overflow: hidden;
+  font-size: 0.88rem;
+}
+
+.compaction-card h3 {
+  margin: 0 0 0.2rem;
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.compaction-card button {
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.compaction-overview,
+.compaction-lead {
+  padding: 1rem;
+}
+
+.compaction-map {
+  display: flex;
+  height: 52px;
+  gap: 2px;
+}
+
+.compaction-map button {
+  position: relative;
+  min-width: 3px;
+  flex: 0 1 5px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-3);
+  padding: 0;
+}
+
+/* Enough turns to overflow a phone: let them shrink to fit instead. */
+.compaction-map.dense {
+  gap: 0;
+}
+
+.compaction-map.dense button {
+  min-width: 0;
+  flex-basis: 1px;
+}
+
+.compaction-map button.lit {
+  z-index: 1;
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
+}
+
+.compaction-map i {
+  position: absolute;
+  inset: auto 0 0;
+  border-radius: inherit;
+  background: var(--accent-blue);
+}
+
+.compaction-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 1rem;
+  margin-top: 0.5rem;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}
+
+.compaction-key span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.compaction-key span:not(.order)::before {
+  content: '';
+  width: 0.65rem;
+  height: 0.65rem;
+  border-radius: var(--radius-xs);
+  background: var(--surface-3);
+}
+
+.compaction-key .kept:not(.order)::before {
+  background: var(--accent-blue);
+}
+
+.compaction-key .order {
+  margin-inline-start: auto;
+}
+
+.compaction-lead {
+  display: grid;
+  gap: 0.9rem;
+}
+
+.compaction-lead > * {
+  min-width: 0;
+}
+
+.compaction-lead .markdown-body {
+  font-size: 0.92rem;
+}
+
+.compaction-lead .markdown-body > :first-child,
+.compaction-section-body > :first-child {
+  margin-top: 0;
+}
+
+.compaction-lead .markdown-body > :last-child,
+.compaction-section-body > :last-child {
+  margin-bottom: 0;
+}
+
+.compaction-group {
+  padding: 0.35rem 0.5rem;
+}
+
+.compaction-group:not(:first-child),
+.compaction-load:not(:first-child),
+.compaction-foot:not(:first-child),
+.compaction-received {
+  border-top: 1px solid var(--border);
+}
+
+.compaction-group h3 {
+  margin: 0.4rem 0.5rem 0.3rem;
+}
+
+.compaction-row {
+  display: flex;
+  width: 100%;
+  align-items: baseline;
+  gap: 1rem;
+  padding: 0.32rem 0.5rem;
+}
+
+.compaction-row-text {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compaction-row-note,
+.compaction-usage {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.compaction-row-note {
+  white-space: nowrap;
+}
+
+.compaction-card .compaction-more {
+  color: var(--accent-blue);
+  padding: 0.32rem 0.5rem;
+}
+
+.compaction-section {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.4rem 0.5rem;
+}
+
+.compaction-section .compaction-chevron {
+  color: var(--text-muted);
+}
+
+.compaction-section[aria-expanded='true'] .compaction-chevron {
+  transform: rotate(90deg);
+}
+
+.compaction-section-body {
+  padding: 0.1rem 0.75rem 0.6rem 1.9rem;
+  font-size: 0.88rem;
+}
+
+.compaction-load {
+  color: var(--text-muted);
+  padding: 0.6rem 1rem;
+}
+
+.compaction-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+  padding: 0.45rem 0.5rem;
+}
+
+.compaction-foot button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.35rem 0.5rem;
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+
+.compaction-usage {
+  padding: 0 0.5rem;
+}
+
+.compaction-received {
+  max-height: 24rem;
+  margin: 0;
+  overflow: auto;
+  padding: 0.85rem 1rem;
+  color: var(--text-muted);
+  direction: ltr;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-variant-ligatures: none;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  text-align: left;
+  white-space: pre-wrap;
+}
+
+@media (hover: hover) {
+  .compaction-row:not(:disabled):hover,
+  .compaction-section:hover,
+  .compaction-foot button:hover {
+    background: var(--surface-2);
+  }
+}
+
+.compaction-row.lit {
+  background: var(--surface-2);
+}
+
+.compaction-row:disabled {
+  cursor: default;
+}
+
+@media (width <= 640px) {
+  .compaction-row {
+    flex-direction: column;
+    gap: 0;
+    padding-block: 0.45rem;
+  }
+
+  .compaction-row-text {
+    display: -webkit-box;
+    max-width: 100%;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+  }
+
+  .compaction-key .order {
+    display: none;
+  }
+}

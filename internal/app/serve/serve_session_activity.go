@@ -24,6 +24,7 @@ type serveSessionActivity struct {
 	Error         string `json:"error,omitempty"`
 	Message       string `json:"message,omitempty"` // user-facing completion note
 	TranscriptRev int64  `json:"transcript_rev,omitempty"`
+	Automatic     bool   `json:"automatic,omitempty"` // started by a run, which continues if it fails
 }
 
 type runtimeSessionActivity struct {
@@ -60,7 +61,9 @@ func (s *serveServer) bindRuntimeActivity(rt *serveRuntime, sessionID string) {
 	rt.activity.mu.Unlock()
 }
 
-func (rt *serveRuntime) beginCompactionActivity() {
+func (rt *serveRuntime) beginCompactionActivity() { rt.startCompactionActivity(false) }
+
+func (rt *serveRuntime) startCompactionActivity(automatic bool) {
 	rt.activity.mu.Lock()
 	revision := int64(1)
 	if previous := rt.activity.snapshot; previous != nil {
@@ -68,11 +71,27 @@ func (rt *serveRuntime) beginCompactionActivity() {
 	}
 	rt.activity.snapshot = &serveSessionActivity{
 		ID: "compaction_" + randomSuffix(), Revision: revision, Kind: "compaction",
-		Status: "running", StartedAt: time.Now().UnixMilli(),
+		Status: "running", StartedAt: time.Now().UnixMilli(), Automatic: automatic,
 	}
 	publish := rt.activity.publish
 	rt.activity.mu.Unlock()
 	if publish != nil {
+		publish()
+	}
+}
+
+// dismissFailedCompaction withdraws a failure once a run moves the
+// conversation on, so that clients stop offering to retry it.
+func (rt *serveRuntime) dismissFailedCompaction() {
+	rt.activity.mu.Lock()
+	current, publish := rt.activity.snapshot, rt.activity.publish
+	failed := current != nil && current.Status == "failed"
+	if failed {
+		current.Revision++
+		current.Status, current.Error = "cancelled", ""
+	}
+	rt.activity.mu.Unlock()
+	if failed && publish != nil {
 		publish()
 	}
 }
@@ -141,7 +160,7 @@ func (rt *serveRuntime) recordRuntimeEvent(event core.Event) {
 		return
 	}
 	if event.CompactionActive {
-		rt.beginCompactionActivity()
+		rt.startCompactionActivity(true)
 	} else {
 		rt.finishCompactionActivity(event.Err)
 	}

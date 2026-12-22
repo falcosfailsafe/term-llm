@@ -105,7 +105,7 @@ func providerSafeRequestMessages(messages []core.Message) []core.Message {
 	for index, message := range messages {
 		needsRewrite := false
 		for _, part := range message.Parts {
-			if part.PromptExcerpt != nil || part.Type == core.PartDisplayText || part.Type == core.PartConversationStart || part.Type == core.PartPlatformContext || part.Type == core.PartSkillActivation || part.Type == core.PartAgentMention || part.Type == core.PartDiffComment || part.Type == core.PartGoalSteering || part.Type == core.PartJobNotification || part.Type == core.PartStallGuardNudge {
+			if part.PromptExcerpt != nil || part.Compaction != nil || part.Type == core.PartDisplayText || part.Type == core.PartConversationStart || part.Type == core.PartPlatformContext || part.Type == core.PartSkillActivation || part.Type == core.PartAgentMention || part.Type == core.PartDiffComment || part.Type == core.PartGoalSteering || part.Type == core.PartJobNotification || part.Type == core.PartStallGuardNudge {
 				needsRewrite = true
 				break
 			}
@@ -128,7 +128,7 @@ func providerSafeRequestMessages(messages []core.Message) []core.Message {
 			case core.PartAgentMention:
 				part.Type = core.PartText
 			}
-			part.PromptExcerpt = nil
+			part.PromptExcerpt, part.Compaction = nil, nil
 			copyMessage.Parts = append(copyMessage.Parts, part)
 		}
 		if len(copyMessage.Parts) > 0 {
@@ -332,6 +332,7 @@ func imageReferenceText(part core.Part) string {
 // use this for manual compaction paths; automatic engine compaction calls it
 // with the already-filtered request specs.
 func (e *Engine) PrepareCompactionContext(ctx context.Context, sessionID string, specs []core.ToolSpec, result *CompactionResult) error {
+	defer result.measure()
 	if e == nil || e.provider == nil || result == nil || !e.provider.Capabilities().ToolCalls {
 		return nil
 	}

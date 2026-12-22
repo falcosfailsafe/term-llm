@@ -155,3 +155,7 @@ Unknown unversioned schemas fail closed with a structural description and recove
   `session_model_usage.cache_write_1h_tokens`, without a backfill. The v82 binary
   rejects v83 for writes; stop older writers before upgrading and restore a
   backup to downgrade.
+
+- Session v84 adds `session_model_usage.web_search_requests`, without a backfill.
+  The v83 binary rejects v84 for writes; stop older writers before upgrading and
+  restore a backup to downgrade.

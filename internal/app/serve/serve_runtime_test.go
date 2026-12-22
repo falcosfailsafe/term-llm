@@ -2034,9 +2034,12 @@ func TestServeRuntimeCompactionCallbackUpdatesActiveContext(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Get() error = %v", err)
 	}
-	sequence, count, ok := rt.takePendingCompactionIdentity()
-	if !ok || sequence != refreshed.CompactionSeq || count != refreshed.CompactionCount {
-		t.Fatalf("pending compaction identity = %d/%d, %v; want %d/%d", sequence, count, ok, refreshed.CompactionSeq, refreshed.CompactionCount)
+	boundary, ok := rt.pendingCompactions.Take()
+	if !ok || boundary.Sequence != refreshed.CompactionSeq || boundary.Count != refreshed.CompactionCount {
+		t.Fatalf("pending compaction = %+v, %v; want %d/%d", boundary, ok, refreshed.CompactionSeq, refreshed.CompactionCount)
+	}
+	if info := boundary.Info; info == nil || info.Kind != core.CompactionSummary || info.BeforeTokens <= info.AfterTokens || info.OutputTokens == 0 {
+		t.Fatalf("pending compaction facts = %+v", info)
 	}
 	active, err := session.LoadActiveMessages(context.Background(), store, refreshed)
 	if err != nil {

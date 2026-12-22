@@ -17,6 +17,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/term-llm/term-llm/internal/app/serve/compactions"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/llm"
 	"github.com/term-llm/term-llm/internal/llm/core"
@@ -986,9 +987,9 @@ func TestAppendResponseRunEventCompactionSplitsRecoveryToolGroups(t *testing.T) 
 	run := newResponseRun("resp_compaction", "sess_test", "", "mock", time.Now().Unix(), func() {})
 	server := &serveServer{}
 	state := &responseRunStreamState{}
-	runtime := &serveRuntime{
-		pendingCompactions: []runtimeCompactionIdentity{{sequence: 42, count: 3}},
-	}
+	runtime := &serveRuntime{}
+	info := &core.CompactionInfo{Kind: core.CompactionCondensed, BeforeTokens: 900, AfterTokens: 100}
+	runtime.pendingCompactions.Add(compactions.Boundary{Sequence: 42, Count: 3, Info: info})
 
 	for _, event := range []core.Event{
 		{Type: core.EventToolCall, Tool: &core.ToolCall{ID: "before", Name: "shell"}},
@@ -1015,6 +1016,9 @@ func TestAppendResponseRunEventCompactionSplitsRecoveryToolGroups(t *testing.T) 
 	if boundaryPayload["compaction_seq"] != float64(42) || boundaryPayload["compaction_count"] != float64(3) {
 		t.Fatalf("compaction identity payload = %#v", boundaryPayload)
 	}
+	if facts, _ := boundaryPayload["compaction"].(map[string]any); facts["kind"] != "condensed" || facts["before_tokens"] != float64(900) {
+		t.Fatalf("compaction facts = %#v", boundaryPayload["compaction"])
+	}
 	if len(run.recoveryMessages) != 3 {
 		t.Fatalf("recovery messages = %#v, want tool/boundary/tool", run.recoveryMessages)
 	}
@@ -1038,17 +1042,17 @@ func TestAppendResponseRunEventCompactionSplitsRecoveryToolGroups(t *testing.T) 
 	if messages[1]["role"] != "compaction-boundary" ||
 		messages[1]["compaction_sequence"] != run.events[3].Sequence ||
 		messages[1]["compaction_seq"] != 42 ||
-		messages[1]["compaction_count"] != 3 {
+		messages[1]["compaction_count"] != 3 ||
+		messages[1]["compaction"] != info {
 		t.Fatalf("recovery compaction payload = %#v", messages[1])
 	}
 }
 
 func TestAppendResponseRunEventCompactionsConsumeDurableIdentitiesInOrder(t *testing.T) {
 	run := newResponseRun("resp_compactions", "sess_test", "", "mock", time.Now().Unix(), func() {})
-	runtime := &serveRuntime{pendingCompactions: []runtimeCompactionIdentity{
-		{sequence: 42, count: 3},
-		{sequence: 84, count: 4},
-	}}
+	runtime := &serveRuntime{}
+	runtime.pendingCompactions.Add(compactions.Boundary{Sequence: 42, Count: 3})
+	runtime.pendingCompactions.Add(compactions.Boundary{Sequence: 84, Count: 4})
 	for range 2 {
 		if err := (&serveServer{}).appendResponseRunEvent(runtime, run, &responseRunStreamState{}, core.Event{Type: core.EventCompaction}); err != nil {
 			t.Fatalf("append compaction: %v", err)

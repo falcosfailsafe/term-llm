@@ -88,6 +88,7 @@ func loadTermLLMFile(path string) ([]UsageEntry, []error) {
 			OutputTokens:        entry.OutputTokens,
 			CacheWriteTokens:    entry.CacheWriteTokens,
 			CacheWrite1hTokens:  entry.CacheWrite1hTokens,
+			WebSearchRequests:   entry.WebSearchRequests,
 			CacheReadTokens:     entry.CacheReadTokens,
 			CostUSD:             entry.CostUSD,
 			Provider:            ProviderTermLLM,

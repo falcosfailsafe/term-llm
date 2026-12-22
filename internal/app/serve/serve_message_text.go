@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"github.com/term-llm/term-llm/internal/app/serve/compactions"
 	"github.com/term-llm/term-llm/internal/llm"
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/session"
@@ -46,9 +47,10 @@ func appendSessionMessageText(entry *sessionMessageEntry, msg *session.Message, 
 	}
 	if text != "" {
 		entry.Parts = append(entry.Parts, sessionMessagePartEntry{
-			Type:      "text",
-			Text:      text,
-			CreatedAt: p.CreatedAt,
+			Type:       "text",
+			Text:       text,
+			CreatedAt:  p.CreatedAt,
+			Compaction: compactions.Info(p),
 		})
 	}
 }

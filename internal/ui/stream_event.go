@@ -69,6 +69,7 @@ type StreamEvent struct {
 	CachedTokens  int
 	WriteTokens   int
 	Write1hTokens int // Part of WriteTokens billed at the one-hour cache rate
+	WebSearches   int // Provider-run searches billed per search
 
 	// Phase/retry (for StreamEventPhase, StreamEventRetry)
 	Phase        string
@@ -175,6 +176,7 @@ func UsageEvent(u core.Usage) StreamEvent {
 		CachedTokens:  u.CachedInputTokens,
 		WriteTokens:   u.CacheWriteTokens,
 		Write1hTokens: u.CacheWrite1hTokens,
+		WebSearches:   u.WebSearchRequests,
 	}
 }
 

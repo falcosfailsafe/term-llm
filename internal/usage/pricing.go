@@ -551,7 +551,16 @@ func (p *PricingFetcher) CalculateCost(entry UsageEntry) (float64, error) {
 // relative to ordinary input. Price tables only list the five-minute rate.
 const oneHourCacheWriteInputMultiple = 2
 
+// webSearchCostUSD is Anthropic's fee for each native web search, the same on
+// every model. The API reports how many ran, never what they cost. Verified
+// 2026-12-22 against platform.claude.com/docs/en/about-claude/pricing.
+const webSearchCostUSD = 10.0 / 1000
+
 func calculateCostWithPricing(entry UsageEntry, pricing ModelPricing) float64 {
+	return calculateTokenCost(entry, pricing) + float64(max(0, entry.WebSearchRequests))*webSearchCostUSD
+}
+
+func calculateTokenCost(entry UsageEntry, pricing ModelPricing) float64 {
 	oneHourWrites := min(max(0, entry.CacheWrite1hTokens), entry.CacheWriteTokens)
 	shortWrites := entry.CacheWriteTokens - oneHourWrites
 	// Summed counters carry no request boundaries, so no tier can be attributed

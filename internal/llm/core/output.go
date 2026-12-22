@@ -371,6 +371,9 @@ type Usage struct {
 	// CacheWrite1hTokens is the part of CacheWriteTokens written to a one-hour
 	// cache, which costs more than the default five-minute one.
 	CacheWrite1hTokens int `json:",omitempty"`
+	// WebSearchRequests counts searches the provider ran itself and bills per
+	// search, on top of tokens. Fetches are free.
+	WebSearchRequests int `json:",omitempty"`
 	// ContextTokens is set when the counters above cover several model calls
 	// made by the provider, so their sum overstates the context. It describes
 	// one response, so Add ignores it; read it through ContextBaseline.
@@ -404,6 +407,7 @@ func (u *Usage) Add(other Usage) {
 	u.CachedInputTokens += other.CachedInputTokens
 	u.CacheWriteTokens += other.CacheWriteTokens
 	u.CacheWrite1hTokens += other.CacheWrite1hTokens
+	u.WebSearchRequests += other.WebSearchRequests
 	u.ProviderRawInputTokens += other.ProviderRawInputTokens
 	u.ProviderTotalTokens += other.ProviderTotalTokens
 	u.ReasoningTokens += other.ReasoningTokens

@@ -1,3 +1,4 @@
+import type { CoreCompactionInfo } from '../api/generated/types';
 import { codeModeDisplayTool, isCodeModeTool, readCodeModeReceipt } from './code-mode';
 import { publishedMediaKind } from './published-media';
 import { authorFrom } from './authors';
@@ -582,6 +583,7 @@ export function convertServerMessages(
               id: messageID,
               role: 'error',
               content: text(error.text) || 'The response failed.',
+              ...(error.kind ? { errorType: text(error.kind) } : {}),
               created: at,
             },
             message,
@@ -681,6 +683,7 @@ export function convertServerMessages(
       flush();
       const value = attachmentsFromUser(parts, rebase);
       if (value.content.trimStart().startsWith('[Context Compaction]')) {
+        const compaction = parts.find((part) => part.compaction)?.compaction;
         output.push(
           withSource(
             {
@@ -688,6 +691,7 @@ export function convertServerMessages(
               role: 'compaction',
               content: 'Context compacted',
               rawContent: value.content,
+              ...(compaction ? { compaction: compaction as CoreCompactionInfo } : {}),
               lineCount: compactionSummaryDisplayText(value.content).split('\n').filter(Boolean)
                 .length,
               created: at,

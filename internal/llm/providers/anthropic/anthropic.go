@@ -619,6 +619,7 @@ func (s *anthropicStreamState) mergeDeltaUsage(usage anthropicUsage) {
 	u.InputTokens = max(u.InputTokens, int(usage.InputTokens))
 	u.CachedInputTokens = max(u.CachedInputTokens, int(usage.CacheReadInputTokens))
 	u.CacheWriteTokens = max(u.CacheWriteTokens, int(usage.CacheCreationInputTokens))
+	u.WebSearchRequests = max(u.WebSearchRequests, int(usage.ServerToolUse.WebSearchRequests))
 	if s.startPromptTokens > 0 && usage.ServerToolUse.WebSearchRequests+usage.ServerToolUse.WebFetchRequests > 0 {
 		// Each call reads the prompt again, and the results it found are not
 		// sent back, so the next request starts from the original prompt.

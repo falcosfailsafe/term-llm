@@ -70,7 +70,8 @@ func (e *Engine) rememberTurnRequest(req core.Request) {
 // effort, options), which are what the provider has cached. The provider
 // conversation is then reset. Otherwise, or when that brief fails, fallback
 // runs. The caller must serialize compaction with normal turns.
-func (e *Engine) CompactConversation(ctx context.Context, req core.Request, config CompactionConfig, fallback func() (*CompactionResult, error)) (*CompactionResult, error) {
+func (e *Engine) CompactConversation(ctx context.Context, req core.Request, config CompactionConfig, fallback func() (*CompactionResult, error)) (result *CompactionResult, err error) {
+	defer func() { result.describe(core.CompactionSummary, req.Messages, EstimateMessageTokens) }()
 	e.callbackMu.RLock()
 	last := e.lastTurnRequest
 	e.callbackMu.RUnlock()
@@ -81,7 +82,7 @@ func (e *Engine) CompactConversation(ctx context.Context, req core.Request, conf
 	turn := *last
 	turn.Messages = req.Messages
 	c := &runCompactionController{engine: e, ctx: ctx, req: &turn, cachedTurn: true, config: &config, systemPrompt: firstSystemText(req.Messages)}
-	result, err := c.compactInlineOr(req.Messages, fallback)
+	result, err = c.compactInlineOr(req.Messages, fallback)
 	if err == nil {
 		resetProviderConversation(e.provider)
 	}

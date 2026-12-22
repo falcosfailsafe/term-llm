@@ -1100,16 +1100,6 @@ function ConversationComposer() {
       )}
       <div class="composer-inner">
         <LocalUnconfirmedSends />
-        {compacting && (
-          <div
-            class="interaction-attention-banner compaction-status"
-            role="status"
-            aria-live="polite"
-          >
-            <span class="compaction-status-spinner" aria-hidden="true" />
-            Compacting conversation context…
-          </div>
-        )}
         {waitingInteraction && (
           <button
             type="button"

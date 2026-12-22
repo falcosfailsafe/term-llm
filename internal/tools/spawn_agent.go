@@ -79,12 +79,12 @@ type SubagentEvent struct {
 	CountsTurn        bool                 // usage from a completed child model turn, not compaction or nested usage
 	CachedInputTokens int                  // cache-read tokens for "usage" events
 	CacheWriteTokens  int                  // cache-write tokens for "usage" events
+	WebSearchRequests int                  // provider-run searches for "usage" events
 	Provider          string               // resolved provider for init/usage events
 	Model             string               // resolved model for init/usage events
 	Timestamp         time.Time            // authoritative child lifecycle/event time when available
 	Deadline          time.Time            // independently enforced child/run deadline when available
-	RunID             string               // queued run identity; never model-provided display text
-	JobID             string               // queued job identity
+	RunID, JobID      string               // queued run and job identity; never model-provided display text
 	EventID           int64                // monotonic persisted queued-event identity; zero for synchronous events
 	ProgressTruncated bool                 // queued event history could not be read completely
 }

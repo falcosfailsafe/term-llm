@@ -19,6 +19,7 @@ type LogEntry struct {
 	OutputTokens        int       `json:"output_tokens"`
 	CacheWriteTokens    int       `json:"cache_write_tokens,omitempty"`
 	CacheWrite1hTokens  int       `json:"cache_write_1h_tokens,omitempty"` // Part of CacheWriteTokens
+	WebSearchRequests   int       `json:"web_search_requests,omitempty"`
 	CacheReadTokens     int       `json:"cache_read_tokens,omitempty"`
 	CostUSD             float64   `json:"cost_usd,omitempty"`
 	TrackedExternallyBy string    `json:"tracked_externally_by,omitempty"`

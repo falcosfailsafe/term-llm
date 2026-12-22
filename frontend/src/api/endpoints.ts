@@ -1,6 +1,7 @@
 import type { SessionStopTarget } from '../domain/steering';
 import type { SessionInspect, SessionInspectBodies } from '../domain/inspect';
 import type {
+  CompactionsDetails,
   CreateWebSessionRequest,
   WirePathNotesStatus,
   WirePathNotesCancellation,
@@ -366,6 +367,8 @@ export const endpoints = (api: APIClient) => ({
       `/v1/sessions/${encoded(id)}/inspect/bodies?ids=${encoded(ids.join(','))}`,
       signal,
     ),
+  sessionCompaction: (id: string, sequence: number, signal?: AbortSignal) =>
+    api.get<CompactionsDetails>(`/v1/sessions/${encoded(id)}/compactions/${sequence}`, signal),
   sessionStats: (id: string, signal?: AbortSignal) =>
     api.get<SessionStats>(`/v1/sessions/${encoded(id)}/stats`, signal),
   sessionChildren: async (

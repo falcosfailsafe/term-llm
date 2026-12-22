@@ -91,6 +91,7 @@ func downgradeToV82(t *testing.T, db *sql.DB) {
 	t.Helper()
 	if _, err := db.Exec(`DROP TABLE session_prompt_cache;
 		ALTER TABLE session_model_usage DROP COLUMN cache_write_1h_tokens;
+		ALTER TABLE session_model_usage DROP COLUMN web_search_requests;
 		UPDATE schema_version SET version = 82`); err != nil {
 		t.Fatal(err)
 	}
