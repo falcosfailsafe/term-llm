@@ -959,10 +959,17 @@ export function convertServerMessages(
   return visible;
 }
 
-/** Startup bodies contain only a tail; retain the index's earlier turn anchors. */
+// Mirrors session.TranscriptFlagCompactionTail in Go.
+const COMPACTION_TAIL_FLAG = 1;
+
+/**
+ * Startup bodies contain only a tail; retain the index's earlier turn anchors.
+ * Hidden compaction copies are not turns: a page of them has nothing to show.
+ */
 export function olderTranscriptAnchors(sideload: Record<string, unknown>): number[] {
   const rows = record(record(sideload.index)?.rows);
   const ids = Array.isArray(rows?.ids) ? rows.ids.map(Number) : [];
+  const flags = Array.isArray(rows?.flags) ? rows.flags.map(Number) : [];
   const roles = text(rows?.roles);
   const bodies = record(sideload.bodies);
   const messages = Array.isArray(bodies?.messages) ? bodies.messages : [];
@@ -973,6 +980,7 @@ export function olderTranscriptAnchors(sideload: Record<string, unknown>): numbe
       Number.isSafeInteger(id) &&
       id > 0 &&
       (firstLoaded < 0 || ordinal < firstLoaded) &&
+      !(flags[ordinal] & COMPACTION_TAIL_FLAG) &&
       (ordinal === 0 || roles[ordinal] === 'u'),
   );
 }
@@ -1646,9 +1654,19 @@ export function mergeDurableProjection(durable: Message[], projected: Message[])
         // letting preceding pending rows and then this marker append in sequence.
         nextBoundary = undefined;
       }
-    } else if (message.role === 'compaction' || message.role === 'compaction-boundary')
-      nextBoundary = undefined;
-    else if (nextBoundary) insertBefore.set(message, nextBoundary);
+    } else if (message.role === 'compaction' || message.role === 'compaction-boundary') {
+      // This boundary's summary is not loaded, but rows saved after it may be.
+      // Its saved position puts it, and pending rows before it, ahead of those.
+      const sequence = compactionSequence(message);
+      nextBoundary =
+        sequence == null
+          ? undefined
+          : sequencedDurableRows.find(
+              (entry) =>
+                entry.sequence >= sequence && !adoptedDurableCompactions.has(entry.message),
+            )?.message;
+      if (nextBoundary) insertBefore.set(message, nextBoundary);
+    } else if (nextBoundary) insertBefore.set(message, nextBoundary);
     else if (message.role !== 'assistant' && message.role !== 'tool-group') {
       // Rows the server never persists (guardian notices, run errors) have no
       // durable twin to anchor them, so appending would drift them below every

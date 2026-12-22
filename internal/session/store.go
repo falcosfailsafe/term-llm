@@ -1040,7 +1040,7 @@ type TranscriptRange struct {
 	EndID    int64
 }
 
-const TranscriptMaterializationMaxRanges = 32
+const TranscriptMaterializationMaxRanges = 64
 
 // TranscriptIndexer is an optional Store capability for coherent revisioned
 // transcript reads. Implementations return each revision and its rows from one

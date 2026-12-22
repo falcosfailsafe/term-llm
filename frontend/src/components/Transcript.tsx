@@ -1782,11 +1782,13 @@ export function Transcript() {
               loadEarlier();
             }}
           >
-            {historyLoading
-              ? 'Loading earlier messages…'
-              : historyError
-                ? 'Couldn’t load earlier messages. Retry'
-                : 'Load earlier messages'}
+            <span>
+              {historyLoading
+                ? 'Loading earlier messages…'
+                : historyError
+                  ? 'Couldn’t load earlier messages. Retry'
+                  : 'Load earlier messages'}
+            </span>
           </button>
         )}
         {runs.map((run) =>

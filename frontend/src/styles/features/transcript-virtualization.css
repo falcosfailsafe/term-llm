@@ -2,11 +2,11 @@
 
 /* Each contiguous unloaded interval is one explicit spacer. */
 .transcript-gap {
-  box-sizing: border-box;
-  min-height: 1px;
   display: flex;
   align-items: center;
   justify-content: center;
+  border: 0;
+  background: none;
   color: var(--text-muted);
   font-size: 0.75rem;
   cursor: pointer;

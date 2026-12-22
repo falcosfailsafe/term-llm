@@ -378,7 +378,9 @@ function renderJumpEdgeButton(
       disabled={loading || terminalTooLarge}
       onClick={terminalStale ? onReturnToLatest : onLoad}
     >
-      {loading ? loadingLabel : hasError ? jumpWindow.errorMessage || retryLabel : defaultLabel}
+      <span>
+        {loading ? loadingLabel : hasError ? jumpWindow.errorMessage || retryLabel : defaultLabel}
+      </span>
     </button>
   );
 }

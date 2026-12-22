@@ -1218,6 +1218,22 @@ describe('transcript domain', () => {
     ).toEqual([1]);
   });
 
+  it('leaves hidden compaction copies out of the earlier turn anchors', () => {
+    expect(
+      olderTranscriptAnchors({
+        // Row 3 is a compaction; it saved rows 4 to 6 as hidden copies (flag 1).
+        index: {
+          rows: {
+            ids: [1, 2, 3, 4, 5, 6, 7, 8],
+            roles: 'uauuauau',
+            flags: [0, 2, 0, 1, 3, 1, 0, 0],
+          },
+        },
+        bodies: { messages: [{ id: 8 }] },
+      }),
+    ).toEqual([1, 3]);
+  });
+
   it('does not leave a zero-message gap after every turn is revealed', () => {
     const messages = Array.from({ length: 200 }, (_, index): Message => ({
       id: String(index),
@@ -1893,10 +1909,82 @@ describe('transcript domain', () => {
     ]);
   });
 
+  it('keeps an unloaded compaction above the work saved after it', () => {
+    // A reload can load rows saved after a compaction without its summary.
+    const durable: Message[] = [
+      {
+        id: 'saved-thought',
+        role: 'reasoning',
+        content: 'Checking the release workflow',
+        created: 1,
+        responseId: 'r1',
+        serverSeq: 869,
+      },
+      {
+        id: 'saved-tools',
+        role: 'tool-group',
+        content: '',
+        created: 2,
+        responseId: 'r1',
+        serverSeq: 869,
+        tools: [{ id: 'after', name: 'shell', status: 'done' }],
+      },
+    ];
+    const projected: Message[] = [
+      {
+        id: 'tools-before',
+        role: 'tool-group',
+        content: '',
+        created: 3,
+        responseId: 'r1',
+        tools: [{ id: 'before', name: 'grep', status: 'done' }],
+      },
+      {
+        id: 'live-compaction',
+        role: 'compaction-boundary',
+        content: 'Context compacted',
+        created: 4,
+        responseId: 'r1',
+        compactionSeq: 520,
+      },
+      {
+        id: 'live-thought',
+        role: 'reasoning',
+        content: 'Checking the release workflow',
+        created: 5,
+        responseId: 'r1',
+      },
+      {
+        id: 'live-tools',
+        role: 'tool-group',
+        content: '',
+        created: 6,
+        responseId: 'r1',
+        tools: [{ id: 'after', name: 'shell', status: 'done' }],
+      },
+      {
+        id: 'current-thought',
+        role: 'reasoning',
+        content: 'Planning CI',
+        created: 7,
+        responseId: 'r1',
+      },
+    ];
+
+    expect(mergeDurableProjection(durable, projected).map((message) => message.id)).toEqual([
+      'tools-before',
+      'live-compaction',
+      'saved-thought',
+      'saved-tools',
+      'current-thought',
+    ]);
+  });
+
   it("does not adopt a later compaction when this boundary's summary is missing", () => {
     // A windowed transcript can omit the summary for an earlier compaction while
     // a later one is loaded. Adopting it would move the marker and drag pending
-    // rows across an unrelated boundary, so the live marker must stay put.
+    // rows across an unrelated boundary, so the live marker keeps its own place:
+    // ahead of the loaded rows, which were all saved after it.
     const durable: Message[] = [
       {
         id: 'later-work',
@@ -1925,9 +2013,9 @@ describe('transcript domain', () => {
     ];
 
     expect(mergeDurableProjection(durable, projected).map((message) => message.id)).toEqual([
+      'live-compaction',
       'later-work',
       'later-compaction',
-      'live-compaction',
     ]);
   });
 

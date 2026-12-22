@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	transcriptBodiesMaxAnchors     = session.TranscriptMaterializationMaxRanges
+	transcriptBodiesMaxAnchors     = session.TranscriptMaterializationMaxRanges / 2 // Hidden copies can split a turn in two.
 	transcriptBodiesMaxQueryBytes  = 4096
 	transcriptStartupViewportTurns = 9
 )
@@ -153,54 +153,6 @@ func parseTranscriptBodyAnchors(raw string) ([]int64, error) {
 	return wire.ParseTranscriptBodyAnchors(raw, transcriptBodiesMaxQueryBytes, transcriptBodiesMaxAnchors)
 }
 
-func expandTranscriptTurnRanges(items []session.TranscriptIndexItem, requested []int64) []session.TranscriptRange {
-	requestedSet := make(map[int64]struct{}, len(requested))
-	for _, id := range requested {
-		requestedSet[id] = struct{}{}
-	}
-	ranges := make([]session.TranscriptRange, 0, len(requested))
-	for start := 0; start < len(items); {
-		end := start + 1
-		for end < len(items) && items[end].Role != "user" {
-			end++
-		}
-		selected := false
-		for ordinal := start; ordinal < end; ordinal++ {
-			if _, ok := requestedSet[items[ordinal].ID]; ok {
-				selected = true
-				break
-			}
-		}
-		if selected {
-			last := end - 1
-			ranges = append(ranges, session.TranscriptRange{
-				StartSeq: items[start].Seq,
-				StartID:  items[start].ID,
-				EndSeq:   items[last].Seq,
-				EndID:    items[last].ID,
-			})
-		}
-		start = end
-	}
-	return ranges
-}
-
-func transcriptStartupBodyAnchors(items []session.TranscriptIndexItem) []int64 {
-	if len(items) == 0 {
-		return nil
-	}
-	anchors := make([]int64, 0, transcriptStartupViewportTurns)
-	for ordinal := len(items) - 1; ordinal >= 0 && len(anchors) < transcriptStartupViewportTurns; ordinal-- {
-		if ordinal == 0 || items[ordinal].Role == "user" {
-			anchors = append(anchors, items[ordinal].ID)
-		}
-	}
-	for left, right := 0, len(anchors)-1; left < right; left, right = left+1, right-1 {
-		anchors[left], anchors[right] = anchors[right], anchors[left]
-	}
-	return anchors
-}
-
 var errTranscriptProjectionChanged = errors.New("transcript changed while loading bodies")
 
 func readCoherentTranscriptProjection(
@@ -231,7 +183,7 @@ func (s *serveServer) selectedTranscriptStartupSideload(ctx context.Context, ses
 		return nil, nil
 	}
 	snapshot, messages, err := readCoherentTranscriptProjection(ctx, indexer, sessionID, func(snapshot session.TranscriptSnapshot) []session.TranscriptRange {
-		return expandTranscriptTurnRanges(snapshot.Items, transcriptStartupBodyAnchors(snapshot.Items))
+		return wire.ExpandTranscriptTurnRanges(snapshot.Items, wire.LatestTranscriptTurns(snapshot.Items, transcriptStartupViewportTurns))
 	})
 	if errors.Is(err, session.ErrNotFound) || errors.Is(err, errTranscriptProjectionChanged) {
 		return nil, nil
@@ -276,7 +228,7 @@ func (s *serveServer) handleSessionTranscriptBodies(w http.ResponseWriter, r *ht
 	}
 
 	snapshot, messages, err := readCoherentTranscriptProjection(r.Context(), indexer, sessionID, func(snapshot session.TranscriptSnapshot) []session.TranscriptRange {
-		return expandTranscriptTurnRanges(snapshot.Items, requested)
+		return wire.ExpandTranscriptTurnRanges(snapshot.Items, requested)
 	})
 	if errors.Is(err, session.ErrNotFound) {
 		writeOpenAIError(w, http.StatusNotFound, "not_found_error", "session not found")
