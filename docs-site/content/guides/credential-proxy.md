@@ -1478,25 +1478,34 @@ the tab you used last, even after a reload.
 
 - **Where the money went** itemizes 5-minute and 1-hour cache writes, cache reads,
   output, and input at the prices stored with each request. Amounts charged per
-  request have no such split and get a row of their own.
+  request have no such split and get a row of their own. **≥** marks a cost that
+  leaves out requests without a price.
 - **How well the cache worked** shows the share of input read from cache, and any
-  *rewrites*: context that a conversation had already cached but had to write
-  again. They are grouped by the time since the conversation last used its cache,
+  *rewrites*: context that a conversation had already cached but had to send
+  again. Anthropic models pay for it as a cache write, others as ordinary input.
+  Rewrites are grouped by the time since the conversation last used its cache,
   which separates caches that expired from those that should still have been there.
-  **Added cost** is what writing that context cost beyond reading it from cache.
+  **Added cost** is what sending that context cost beyond reading it from cache.
 - The chart below shows when the money was spent. The figures under it cover tool
   calls, context size, and speed.
 
 **Trace** draws each conversation, costliest first, with one bar per completion.
 The taller the bar, the larger the context: pale purple was read from cache, light
-orange is new, and dark orange was written again. A thin line marks a gap of more
+orange is new, and dark orange was sent again. A thin line marks a gap of more
 than five minutes. Select a conversation to list its costliest completions.
 
 The proxy doesn't store conversation IDs. It infers conversations from how
-completions reuse each other's cache, so conversation and rewrite counts are
-estimates. This needs cache-write counts, which only the Anthropic Messages and
-Bedrock protocols report, and request records, which are kept for 30 days by
-default. **Explain** itemizes the cost without either.
+completions reuse each other's cache, how their size grows, and which WebSocket
+connection they share, so conversation and rewrite counts are estimates.
+
+Only the Anthropic Messages and Bedrock protocols report cache writes. For other
+providers, such as ChatGPT and Gemini, a rewrite is a follow-up that reads back
+less from cache than its conversation had already sent. A new conversation also
+reads little or nothing, but isn't a rewrite. Models that never report reading
+from a cache can't be traced.
+
+Tracing needs request records, which are kept for 30 days by default. **Explain**
+itemizes the cost without them.
 
 The `timeline/interval` endpoint returns the same details for one bucket of a
 timeline response. Pass the bucket's `start` and `end` unchanged, along with the

@@ -1,11 +1,13 @@
 import type {
   IntervalCompletion,
   IntervalParts,
+  IntervalSpend,
   IntervalSummary,
   TimelineGrain,
 } from '../src/api/proxy-timeline';
 import { el, type Child } from './dom';
 import { moneyAmount } from './home';
+import { amountNodes } from './timeline-breakdown';
 
 const compact = new Intl.NumberFormat(undefined, {
   notation: 'compact',
@@ -68,14 +70,31 @@ export function intervalFormat(currency: string, timezone: string, grain: Timeli
 }
 export type IntervalFormat = ReturnType<typeof intervalFormat>;
 
-export const writtenTokens = (parts: IntervalParts) =>
-  parts.cache_write_5m.tokens + parts.cache_write_1h.tokens + parts.cache_write.tokens;
-export const writtenMicros = (parts: IntervalParts) =>
-  parts.cache_write_5m.micros + parts.cache_write_1h.micros + parts.cache_write.micros;
+/** Cache writes of any lifetime. */
+export function writes(parts: IntervalParts): IntervalSpend {
+  const all = [parts.cache_write_5m, parts.cache_write_1h, parts.cache_write];
+  return {
+    tokens: all.reduce((sum, { tokens }) => sum + tokens, 0),
+    micros: all.reduce((sum, { micros }) => sum + micros, 0),
+    unpriced: all.reduce((sum, { unpriced = 0 }) => sum + unpriced, 0),
+  };
+}
 export const contextTokens = (parts: IntervalParts) =>
-  parts.input.tokens + parts.cache_read.tokens + writtenTokens(parts);
+  parts.input.tokens + parts.cache_read.tokens + writes(parts).tokens;
 export const completionContext = (completion: IntervalCompletion) =>
   completion.input + completion.cache_read + completion.cache_write;
+
+/** Marks an amount as a minimum if something it should cover had no price. */
+export const atLeast = (amount: string, unpriced = 0) => (unpriced ? `≥ ${amount}` : amount);
+
+/** What tokens of one kind cost, if any of them had a price. */
+export function spendAmount(
+  { tokens, micros, unpriced = 0 }: IntervalSpend,
+  format: IntervalFormat,
+): Child[] {
+  if (!micros && unpriced >= tokens) return [muted('—')];
+  return amountNodes(atLeast(format.money(micros), unpriced));
+}
 
 /** False when no completion has a price in the chart's currency. */
 export const isPriced = (summary: IntervalSummary) =>

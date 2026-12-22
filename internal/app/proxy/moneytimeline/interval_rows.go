@@ -43,25 +43,31 @@ type completion struct {
 	pricedLifetimes bool               // the share of one-hour writes was known when priced
 
 	reportsWrites bool // the provider reports cache writes
+	automatic     bool // it caches all context, and only reports what was read
+	partial       bool // it ended before reporting its usage in full
 	reported      bool // all token counts are known
 	calledTools   bool
 	finished      bool
 
 	// From the request record, if it still exists.
 	detailed                  bool
+	connection                string // the WebSocket it shared with others
 	sent, firstByte, duration int64
 
 	// Set by follow.
 	conversation *conversation
 	rewritten    int64 // cache writes that repeat what was already cached
+	resent       int64 // input that does, from a provider that reports no writes
 	idle         int64 // milliseconds since the conversation last used its cache
-	unexpired    bool  // rewritten within the lifetime of that cache
+	unexpired    bool  // lost its cache within the lifetime of that cache
 }
 
 func (c *completion) context() int64 { return c.tokens.input + c.tokens.read + written(c.tokens) }
 
 // followable completions can be tied to a conversation by how they used a cache.
-func (c *completion) followable() bool { return c.reportsWrites && c.reported && c.detailed }
+func (c *completion) followable() bool {
+	return (c.reportsWrites || c.automatic) && c.reported && c.detailed
+}
 
 // requestDetail is the part of a request record that money_history lacks.
 type requestDetail struct {
@@ -69,6 +75,7 @@ type requestDetail struct {
 	Tag          string                     `json:"tag"`
 	Provider     string                     `json:"provider"`
 	Outcome      string                     `json:"outcome"`
+	Connection   string                     `json:"websocket_connection_id"`
 	Sent         int64                      `json:"sent"`
 	FirstByteMS  int64                      `json:"first_byte_ms"`
 	TotalMS      int64                      `json:"total_ms"`
@@ -177,7 +184,8 @@ func newCompletion(row rawRow, detail *requestDetail) *completion {
 	if detail == nil {
 		return c
 	}
-	c.sent, c.firstByte, c.duration = detail.Sent, max(0, detail.FirstByteMS), max(0, detail.TotalMS)
+	c.connection, c.sent = detail.Connection, detail.Sent
+	c.firstByte, c.duration = max(0, detail.FirstByteMS), max(0, detail.TotalMS)
 	if meta := detail.ResponseMeta; meta != nil && detail.Outcome == "complete" && row.rec.Usage != nil {
 		c.ended(row.rec.Usage.Protocol, meta.Finish)
 	}
@@ -189,7 +197,13 @@ func (c *completion) count(usage usagetap.ObservedUsage, detail *requestDetail) 
 	known := func(n int64) int64 { return min(max(0, n), maxMoneyMicros) }
 	c.tokens = tokenSplit[int64]{input: known(in.InputTokens), output: known(in.OutputTokens), read: known(in.CacheReadTokens)}
 	c.thinking = min(known(usage.Usage.Reasoning), c.tokens.output)
-	c.reportsWrites = usage.Protocol == usagetap.Messages || usage.Protocol == usagetap.Bedrock
+	switch usage.Protocol {
+	case usagetap.Messages, usagetap.Bedrock:
+		c.reportsWrites = true
+	case usagetap.Responses, usagetap.ChatCompletions, usagetap.Gemini:
+		c.automatic = true
+	}
+	c.partial = (c.reportsWrites || c.automatic) && usage.Usage.Source != usagetap.Reported
 	c.reported = in.UsageState == string(usagetap.Reported) && in.Model != ""
 	written := known(in.CacheWriteTokens)
 	long := in.CacheWrite1hTokens

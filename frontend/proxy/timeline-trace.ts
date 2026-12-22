@@ -1,10 +1,13 @@
 import type {
   IntervalCompletion,
   IntervalConversation,
+  IntervalSpend,
   TimelineInterval,
 } from '../src/api/proxy-timeline';
 import { button, el, type Child } from './dom';
+import { amountNodes } from './timeline-breakdown';
 import {
+  atLeast,
   completionContext,
   contextTokens,
   counted,
@@ -18,10 +21,10 @@ import {
   priceNotes,
   ratio,
   size,
+  spendAmount,
   strip,
   swatch,
-  writtenMicros,
-  writtenTokens,
+  writes,
   type IntervalFormat,
   type PartName,
 } from './timeline-interval';
@@ -101,33 +104,26 @@ function completionTable<T extends IntervalCompletion>(
 function spending({ total }: TimelineInterval, format: IntervalFormat): HTMLElement {
   const { parts } = total;
   const priced = isPriced(total);
-  const items: [PartName, string, number, number][] = [
-    ['cache_write', 'Cache write', writtenMicros(parts), writtenTokens(parts)],
-    ['cache_read', 'Cache read', parts.cache_read.micros, parts.cache_read.tokens],
-    ['output', 'Output', parts.output.micros, parts.output.tokens],
-    ['input', 'Input', parts.input.micros, parts.input.tokens],
-    ['whole', 'Per request', parts.whole_micros, 0],
+  const items: [PartName, string, IntervalSpend][] = [
+    ['cache_write', 'Cache write', writes(parts)],
+    ['cache_read', 'Cache read', parts.cache_read],
+    ['output', 'Output', parts.output],
+    ['input', 'Input', parts.input],
+    ['whole', 'Per request', { tokens: 0, micros: parts.whole_micros }],
   ];
   const context = contextTokens(parts);
-  const figures = items.flatMap(([part, label, micros, tokens]) =>
-    micros || tokens
-      ? [
-          el(
-            'span',
-            swatch(part),
-            `${label} `,
-            el('b', priced ? format.money(micros) : size(tokens)),
-          ),
-        ]
-      : [],
-  );
+  const figures = items.flatMap(([part, label, spend]) => {
+    if (!spend.micros && !spend.tokens) return [];
+    const amount = priced ? spendAmount(spend, format) : [size(spend.tokens)];
+    return [el('span', swatch(part), `${label} `, el('b', ...amount))];
+  });
   if (context)
     figures.push(el('span', 'Cache hit ', el('b', ratio(parts.cache_read.tokens, context))));
   const row = el('div', ...figures);
   row.className = 'interval-figures';
   return el(
     'div',
-    strip(items.map(([part, , micros, tokens]) => [part, priced ? micros : tokens])),
+    strip(items.map(([part, , { tokens, micros }]) => [part, priced ? micros : tokens])),
     row,
   );
 }
@@ -160,10 +156,10 @@ function lanes(interval: TimelineInterval, format: IntervalFormat): HTMLElement 
       several.models ? line?.model : undefined,
       several.providers ? line?.provider : undefined,
     ].filter(Boolean);
-    const { completions, rewrites, bars, resumed } = conversation;
+    const { completions, rewrites, unpriced, bars, resumed } = conversation;
     const priced = bars.some(({ micros }) => micros !== undefined);
-    const cost = priced ? format.money(conversation.micros) : 'Not priced';
-    const name = el('span', el('span', `#${index + 1}`), ' ', el('b', cost));
+    const cost = priced ? atLeast(format.money(conversation.micros), unpriced) : 'Not priced';
+    const name = el('span', el('span', `#${index + 1}`), ' ', el('b', ...amountNodes(cost)));
     const activity = el('small', counted(completions, 'completion'));
     if (rewrites) {
       const lost = el('span', counted(rewrites, 'rewrite'));
@@ -191,7 +187,7 @@ function lanes(interval: TimelineInterval, format: IntervalFormat): HTMLElement 
     });
     node.className = 'interval-lane';
     node.setAttribute('aria-expanded', 'false');
-    node.append(who, sequence(bars));
+    node.append(who, sequence(bars, !!line?.reports_writes));
     const item = el('div', node);
     return item;
   }
@@ -209,7 +205,7 @@ function lanes(interval: TimelineInterval, format: IntervalFormat): HTMLElement 
     return table;
   }
 
-  function sequence(bars: IntervalCompletion[]) {
+  function sequence(bars: IntervalCompletion[], chosen: boolean) {
     const node = el('span');
     node.className = 'interval-sequence';
     node.setAttribute('aria-hidden', 'true');
@@ -219,7 +215,7 @@ function lanes(interval: TimelineInterval, format: IntervalFormat): HTMLElement 
         const mark = gapMark();
         describe(mark, () => [
           el('b', `${duration(idle)} since last use`),
-          el('span', 'Longer than a 5-minute cache lasts'),
+          el('span', chosen ? 'Longer than a 5-minute cache lasts' : 'The cache may have expired'),
         ]);
         node.append(mark);
       }
@@ -265,20 +261,24 @@ function lanes(interval: TimelineInterval, format: IntervalFormat): HTMLElement 
   const hidden = conversations.slice(leadingLanes);
   const unlisted = more?.conversations ?? 0;
   if (hidden.length) {
-    const micros = hidden.reduce((sum, { micros }) => sum + micros, more?.micros ?? 0);
-    const toggle = button(remainder(hidden.length + unlisted, micros), () => {
+    const all = {
+      conversations: hidden.length + unlisted,
+      micros: hidden.reduce((sum, { micros }) => sum + micros, more?.micros ?? 0),
+      unpriced: hidden.reduce((sum, { unpriced }) => sum + unpriced, more?.unpriced ?? 0),
+    };
+    const toggle = button(remainder(all), () => {
       rows.append(...hidden.map((conversation, index) => lane(conversation, leadingLanes + index)));
-      if (more)
-        toggle.replaceWith(...noteList([`${remainder(unlisted, more.micros)}, not listed.`]));
+      if (more) toggle.replaceWith(...noteList([`${remainder(more)}, not listed.`]));
       else toggle.remove();
       fit();
       rows.querySelectorAll<HTMLElement>('.interval-lane')[leadingLanes]?.focus();
     });
     toggle.className = 'interval-more';
     view.append(toggle);
-  } else if (more) view.append(...noteList([`${remainder(unlisted, more.micros)}, not listed.`]));
-  function remainder(count: number, micros: number): string {
-    return `${counted(count, 'more conversation')}${micros ? `, ${format.amount(micros)}` : ''}`;
+  } else if (more) view.append(...noteList([`${remainder(more)}, not listed.`]));
+  function remainder(left: { conversations: number; micros: number; unpriced: number }): string {
+    const cost = left.micros ? `, ${atLeast(format.amount(left.micros), left.unpriced)}` : '';
+    return `${counted(left.conversations, 'more conversation')}${cost}`;
   }
 
   let fitted = 0;
@@ -326,7 +326,7 @@ function did(completion: IntervalCompletion): string {
     case 'rewrite':
       return `Rewrote ${size(rewritten)}, ${duration(idle_ms)} after last use`;
     case 'start':
-      return `Started a conversation, wrote ${size(cache_write)}`;
+      return `Started a conversation, ${cache_write ? `wrote ${size(cache_write)}` : `sent ${size(input)}`}`;
     case 'write':
       return `Added ${size(cache_write)} of context`;
     case 'read':
@@ -343,9 +343,8 @@ function did(completion: IntervalCompletion): string {
 }
 
 function notes(interval: TimelineInterval): string[] {
-  const { lines, total, undetailed, unfinished, other_requests: others } = interval;
+  const { total, undetailed, unfinished, uncached, other_requests: others } = interval;
   const list: string[] = [];
-  const opaque = lines.reduce((sum, line) => sum + (line.reports_writes ? 0 : line.completions), 0);
   if (undetailed && undetailed === total.completions)
     list.push(
       'Request details this old aren’t kept, so these completions can’t be traced to conversations.',
@@ -354,9 +353,9 @@ function notes(interval: TimelineInterval): string[] {
     list.push(
       `${counted(undetailed, 'completion')} can’t be traced to a conversation because request details that old aren’t kept.`,
     );
-  if (opaque && undetailed < total.completions)
+  if (uncached)
     list.push(
-      `${counted(opaque, 'completion')} came from providers that don’t report cache writes, so ${opaque === 1 ? 'it' : 'they'} can’t be traced to a conversation.`,
+      `${counted(uncached, 'completion')} came from models that didn’t report using a cache, so ${uncached === 1 ? 'it' : 'they'} can’t be traced to a conversation.`,
     );
   if (unfinished)
     list.push(

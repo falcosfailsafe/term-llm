@@ -57,17 +57,25 @@ func (c *completion) costs() tokenSplit[float64] {
 	}
 }
 
-// rewriteCost is what the rewritten tokens cost, and how much of that reading
-// them from the cache would have saved.
-func (c *completion) rewriteCost(costs tokenSplit[float64]) (total, added float64) {
-	if c.rewritten == 0 || c.card == nil {
-		return 0, 0
+// repeated is the context that c sent although a cache had already held it.
+func (c *completion) repeated() int64 { return c.rewritten + c.resent }
+
+// repeatCosts is what that context cost as cache writes and as input, and how
+// much of it reading the cache would have saved.
+func (c *completion) repeatCosts(costs tokenSplit[float64]) (rewritten, resent, added float64) {
+	if c.repeated() == 0 || c.card == nil {
+		return 0, 0, 0
 	}
-	total = written(costs) * float64(c.rewritten) / float64(written(c.tokens))
+	if c.rewritten > 0 {
+		rewritten = written(costs) * float64(c.rewritten) / float64(written(c.tokens))
+	}
+	if c.resent > 0 {
+		resent = costs.input * float64(c.resent) / float64(c.tokens.input)
+	}
 	if c.card.CacheRead != nil {
-		added = max(0, total-float64(c.rewritten)*float64(*c.card.CacheRead)/1e6)
+		added = max(0, rewritten+resent-float64(c.repeated())*float64(*c.card.CacheRead)/1e6)
 	}
-	return total, added
+	return rewritten, resent, added
 }
 
 // weight ranks a completion by its cost, or by its size when that is unknown.
@@ -87,11 +95,16 @@ func (c *completion) typical() tokenSplit[float64] {
 	}
 }
 
+// starts reports whether c is the first completion of its conversation.
+func (c *completion) starts() bool {
+	return c.conversation != nil && c.conversation.list[0] == c && !c.conversation.resumed
+}
+
 func (c *completion) did() Did {
 	switch {
-	case c.rewritten > 0:
+	case c.repeated() > 0:
 		return DidRewrite
-	case c.conversation != nil && c.conversation.list[0] == c && !c.conversation.resumed:
+	case c.starts():
 		return DidStart
 	case c.amount != nil && c.card == nil:
 		return DidWhole
@@ -115,7 +128,7 @@ func (c *completion) did() Did {
 func (c *completion) wire() Completion {
 	return Completion{
 		At: c.at, Did: c.did(), Micros: c.amount, Input: c.tokens.input, CacheRead: c.tokens.read,
-		CacheWrite: written(c.tokens), Rewritten: c.rewritten, Output: c.tokens.output, DurationMS: c.duration, IdleMS: c.idle,
+		CacheWrite: written(c.tokens), Rewritten: c.repeated(), Output: c.tokens.output, DurationMS: c.duration, IdleMS: c.idle,
 	}
 }
 
@@ -134,13 +147,16 @@ func (r *oneRate) see(rate *int64) {
 }
 
 type spendSum struct {
-	tokens       int64
-	micros       float64
-	paid, listed oneRate
+	tokens, unpriced int64
+	micros           float64
+	paid, listed     oneRate
 }
 
-func (s *spendSum) add(tokens int64, micros float64, rate *int64) {
+func (s *spendSum) add(c *completion, tokens int64, micros float64, rate *int64) {
 	s.tokens = sumSafe(s.tokens, tokens)
+	if c.card == nil {
+		s.unpriced = sumSafe(s.unpriced, tokens)
+	}
 	s.micros += micros
 	if tokens > 0 {
 		s.paid.see(rate)
@@ -150,7 +166,7 @@ func (s *spendSum) add(tokens int64, micros float64, rate *int64) {
 }
 
 func (s *spendSum) wire() IntervalSpend {
-	out := IntervalSpend{Tokens: s.tokens, Micros: wholeMicros(s.micros)}
+	out := IntervalSpend{Tokens: s.tokens, Unpriced: s.unpriced, Micros: wholeMicros(s.micros)}
 	rate := s.paid
 	if rate.rate == nil {
 		rate = s.listed
@@ -162,11 +178,12 @@ func (s *spendSum) wire() IntervalSpend {
 }
 
 type summarySum struct {
-	out                                      IntervalSummary
-	input, output, thinking, read, rewritten spendSum
-	write5m, write1h, writeAny               spendSum
-	whole                                    int64
-	weight                                   float64
+	out                           IntervalSummary
+	input, output, thinking, read spendSum
+	write5m, write1h, writeAny    spendSum
+	rewritten, resent             spendSum
+	whole                         int64
+	weight                        float64
 }
 
 func (s *summarySum) add(c *completion) {
@@ -184,24 +201,25 @@ func (s *summarySum) add(c *completion) {
 	if c.card == nil && c.amount != nil {
 		s.whole = sumSafe(s.whole, *c.amount)
 	}
-	s.input.add(t.input, costs.input, card.input)
-	s.output.add(t.output, costs.output, card.output)
-	s.read.add(t.read, costs.read, card.read)
-	s.write5m.add(t.write5m, costs.write5m, card.write5m)
-	s.write1h.add(t.write1h, costs.write1h, card.write1h)
-	s.writeAny.add(t.writeAny, costs.writeAny, card.writeAny)
+	s.input.add(c, t.input, costs.input, card.input)
+	s.output.add(c, t.output, costs.output, card.output)
+	s.read.add(c, t.read, costs.read, card.read)
+	s.write5m.add(c, t.write5m, costs.write5m, card.write5m)
+	s.write1h.add(c, t.write1h, costs.write1h, card.write1h)
+	s.writeAny.add(c, t.writeAny, costs.writeAny, card.writeAny)
 	if t.output > 0 {
-		s.thinking.add(c.thinking, costs.output*float64(c.thinking)/float64(t.output), nil)
+		s.thinking.add(c, c.thinking, costs.output*float64(c.thinking)/float64(t.output), nil)
 	}
-	rewritten, _ := c.rewriteCost(costs)
-	s.rewritten.add(c.rewritten, rewritten, nil)
+	rewritten, resent, _ := c.repeatCosts(costs)
+	s.rewritten.add(c, c.rewritten, rewritten, nil)
+	s.resent.add(c, c.resent, resent, nil)
 }
 
 func (s *summarySum) wire() IntervalSummary {
 	s.out.Parts = IntervalParts{
 		Input: s.input.wire(), Output: s.output.wire(), Thinking: s.thinking.wire(), CacheRead: s.read.wire(),
 		CacheWrite5m: s.write5m.wire(), CacheWrite1h: s.write1h.wire(), CacheWrite: s.writeAny.wire(),
-		Rewritten: s.rewritten.wire(), WholeMicros: s.whole,
+		Rewritten: s.rewritten.wire(), Resent: s.resent.wire(), WholeMicros: s.whole,
 	}
 	return s.out
 }
@@ -228,6 +246,10 @@ func (l *lineSum) add(c *completion, start, step int64) {
 	if c.conversation != nil {
 		l.line.Traced++
 	}
+	if c.starts() {
+		l.line.Started++
+		l.line.StartedTokens = sumSafe(l.line.StartedTokens, c.tokens.input+written(c.tokens))
+	}
 	if c.calledTools {
 		l.line.CalledTools++
 	}
@@ -245,8 +267,8 @@ func (l *lineSum) add(c *completion, start, step int64) {
 		}
 	}
 	costs := c.costs()
-	rewritten, added := c.rewriteCost(costs)
-	l.rewrote(c, added)
+	rewritten, resent, added := c.repeatCosts(costs)
+	l.lostCache(c, added)
 	index := (c.at - start) / step
 	bin := l.bins[index]
 	if bin == nil {
@@ -254,18 +276,18 @@ func (l *lineSum) add(c *completion, start, step int64) {
 		l.bins[index] = bin
 	}
 	bin.completions++
-	bin.input += costs.input
+	bin.input += costs.input - resent
 	bin.output += costs.output
 	bin.read += costs.read
 	bin.newContext += written(costs) - rewritten
-	bin.rewritten += rewritten
+	bin.rewritten += rewritten + resent
 	if c.card == nil && c.amount != nil {
 		bin.whole += float64(*c.amount)
 	}
 }
 
-func (l *lineSum) rewrote(c *completion, added float64) {
-	if c.rewritten == 0 {
+func (l *lineSum) lostCache(c *completion, added float64) {
+	if c.repeated() == 0 {
 		return
 	}
 	band, index := &l.line.Rewrites.Under5m, 0
@@ -275,7 +297,10 @@ func (l *lineSum) rewrote(c *completion, added float64) {
 		band, index = &l.line.Rewrites.Under1h, 1
 	}
 	band.Count++
-	band.Tokens = sumSafe(band.Tokens, c.rewritten)
+	band.Tokens = sumSafe(band.Tokens, c.repeated())
+	if c.card == nil {
+		band.Unpriced++
+	}
 	if c.unexpired {
 		band.Unexpired++
 	}
@@ -332,8 +357,10 @@ func summarizeInterval(query IntervalQuery, list []*completion, conversations []
 		switch {
 		case !c.detailed:
 			out.Undetailed++
-		case c.reportsWrites && !c.reported:
+		case c.partial:
 			out.Unfinished++
+		case c.conversation == nil:
+			out.Uncached++
 		}
 	}
 	out.Total = total.wire()
@@ -391,7 +418,7 @@ func (v *conversation) wire(line int) Conversation {
 func (v *conversation) summary() ConversationSummary {
 	out := ConversationSummary{Completions: int64(len(v.list))}
 	for _, c := range v.list {
-		if c.rewritten > 0 {
+		if c.repeated() > 0 {
 			out.Rewrites++
 		}
 		if c.amount != nil {

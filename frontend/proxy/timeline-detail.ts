@@ -4,7 +4,7 @@ import { button, el, select } from './dom';
 import { providerTabs } from './provider-tabs';
 import { amountNodes } from './timeline-breakdown';
 import { explainView, type IntervalSpan } from './timeline-explain';
-import { intervalFormat, isPriced, type IntervalFormat } from './timeline-interval';
+import { atLeast, intervalFormat, isPriced, type IntervalFormat } from './timeline-interval';
 import type { PeekRow } from './timeline-peek';
 import type { DetailTab } from './timeline-prefs';
 import { timelineWork } from './timeline-retry';
@@ -241,7 +241,7 @@ export function timelineDetail(
 
 function lineName(line: IntervalLine, withProvider: boolean, format: IntervalFormat): string {
   const cost = isPriced(line)
-    ? `${format.amount(line.micros)}${line.billing === 'plan' ? ' plan estimate' : ''}`
+    ? `${atLeast(format.amount(line.micros), line.unpriced)}${line.billing === 'plan' ? ' plan estimate' : ''}`
     : 'not priced';
   return `${line.model}${withProvider ? ` via ${line.provider}` : ''}, ${cost}`;
 }

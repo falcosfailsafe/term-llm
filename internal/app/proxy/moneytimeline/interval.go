@@ -99,7 +99,10 @@ type Interval struct {
 	// their cost and tokens but not their timing or conversation.
 	Undetailed int64 `json:"undetailed"`
 	// Unfinished completions reported too little usage to be followed.
-	Unfinished    int64           `json:"unfinished"`
+	Unfinished int64 `json:"unfinished"`
+	// Uncached completions came from models that reported no use of a cache,
+	// which leaves nothing to follow.
+	Uncached      int64           `json:"uncached"`
 	OtherRequests []ProviderCount `json:"other_requests"` // reported no usage
 }
 
@@ -119,7 +122,8 @@ type IntervalSummary struct {
 }
 
 // IntervalParts holds disjoint token counts, except that Thinking is a part of
-// Output and Rewritten a part of the cache writes.
+// Output. Context that a cache had already held is Rewritten as a part of the
+// cache writes, or Resent as a part of Input if the provider reports no writes.
 type IntervalParts struct {
 	Input        IntervalSpend `json:"input"`
 	Output       IntervalSpend `json:"output"`
@@ -129,14 +133,17 @@ type IntervalParts struct {
 	CacheWrite1h IntervalSpend `json:"cache_write_1h"`
 	CacheWrite   IntervalSpend `json:"cache_write"` // lifetime not reported
 	Rewritten    IntervalSpend `json:"rewritten"`
+	Resent       IntervalSpend `json:"resent"`
 	// WholeMicros was charged or priced per request, not per token.
 	WholeMicros int64 `json:"whole_micros"`
 }
 
-// IntervalSpend is what tokens of one kind cost. Rate is their frozen price in
-// micros per million, or the listed price when there were none.
+// IntervalSpend is what tokens of one kind cost, apart from the Unpriced ones.
+// Rate is their frozen price in micros per million, or the listed price when
+// there were none.
 type IntervalSpend struct {
 	Tokens     int64  `json:"tokens"`
+	Unpriced   int64  `json:"unpriced,omitempty"` // tokens without a price of their own
 	Micros     int64  `json:"micros"`
 	Rate       *int64 `json:"rate,omitempty"`
 	MixedRates bool   `json:"mixed_rates,omitempty"`
@@ -149,9 +156,13 @@ type IntervalLine struct {
 	Billing  string `json:"billing"`
 	IntervalSummary
 	// ReportsWrites is false for providers whose cache writes are unknown.
-	ReportsWrites bool             `json:"reports_writes"`
-	Traced        int64            `json:"traced"` // completions tied to a conversation
-	Conversations int64            `json:"conversations"`
+	ReportsWrites bool  `json:"reports_writes"`
+	Traced        int64 `json:"traced"` // completions tied to a conversation
+	Conversations int64 `json:"conversations"`
+	// Started counts the conversations that began here, and StartedTokens the
+	// context they began with, apart from what was read from a shared cache.
+	Started       int64            `json:"started"`
+	StartedTokens int64            `json:"started_tokens"`
 	CalledTools   int64            `json:"called_tools"`
 	Finished      int64            `json:"finished"`
 	Rewrites      IntervalRewrites `json:"rewrites"`
@@ -170,16 +181,19 @@ type IntervalRewrites struct {
 	Over1h  RewriteBand `json:"over_1h"`
 }
 
-// RewriteBand sums up rewrites. AddedMicros is what writing the tokens again
-// cost beyond reading them; Unexpired counts caches rewritten within their lifetime.
+// RewriteBand sums up lost caches. AddedMicros is what sending the tokens again
+// cost beyond reading them, apart from the Unpriced rewrites; Unexpired counts
+// caches lost within their lifetime.
 type RewriteBand struct {
 	Count       int64 `json:"count"`
 	Tokens      int64 `json:"tokens"`
 	AddedMicros int64 `json:"added_micros"`
+	Unpriced    int64 `json:"unpriced"`
 	Unexpired   int64 `json:"unexpired"`
 }
 
-// IntervalBin is the cost of the completions that started in one step.
+// IntervalBin is the cost of the completions that started in one step. Input
+// and NewContext leave out what is Rewritten, which here includes Resent.
 type IntervalBin struct {
 	Index       int64 `json:"index"`
 	Completions int64 `json:"completions"`
@@ -222,7 +236,7 @@ type Completion struct {
 	Input      int64  `json:"input"`
 	CacheRead  int64  `json:"cache_read"`
 	CacheWrite int64  `json:"cache_write"`
-	Rewritten  int64  `json:"rewritten,omitempty"`
+	Rewritten  int64  `json:"rewritten,omitempty"` // of the writes or the input
 	Output     int64  `json:"output"`
 	DurationMS int64  `json:"duration_ms"`
 	// IdleMS is the time since the conversation last used its cache.
@@ -242,7 +256,7 @@ type HeavyCompletion struct {
 type Did string
 
 const (
-	DidRewrite Did = "rewrite" // wrote context the cache had already held
+	DidRewrite Did = "rewrite" // sent context the cache had already held
 	DidStart   Did = "start"   // began a conversation
 	DidWrite   Did = "write"
 	DidRead    Did = "read"

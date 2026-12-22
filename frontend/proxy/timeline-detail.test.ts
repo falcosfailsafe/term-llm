@@ -110,8 +110,9 @@ it('explains what each kind of token cost and what losing the cache added', asyn
   expect(notes(view)).toEqual([]);
 });
 
+const never = { count: 0, tokens: 0, added_micros: 0, unpriced: 0, unexpired: 0 };
+
 it('counts one-hour caches lost within the hour as avoidable', async () => {
-  const none = { count: 0, tokens: 0, added_micros: 0, unexpired: 0 };
   const line = intervalLine({
     parts: intervalParts({
       cache_read: { tokens: 8_000_000, micros: 1_600_000, rate: 200_000 },
@@ -120,9 +121,9 @@ it('counts one-hour caches lost within the hour as avoidable', async () => {
       rewritten: { tokens: 1_000_000, micros: 5_750_000 },
     }),
     rewrites: {
-      under_5m: none,
-      under_1h: { count: 3, tokens: 1_000_000, added_micros: 5_550_000, unexpired: 1 },
-      over_1h: none,
+      under_5m: never,
+      under_1h: { ...never, count: 3, tokens: 1_000_000, added_micros: 5_550_000, unexpired: 1 },
+      over_1h: never,
     },
   });
   const { view } = await open(interval({ lines: [line] }));
@@ -137,25 +138,97 @@ it('counts one-hour caches lost within the hour as avoidable', async () => {
   );
 });
 
+it('finds caches lost by a provider that only reports what it read', async () => {
+  const { view } = await open(interval({ lines: [planLine()] }));
+  expect(cells(view, '.interval-receipt')).toEqual([
+    ['Kind', 'Tokens', 'Per million', 'Cost'],
+    ['Cache read', '1M', '$0.40', '$0.40'],
+    ['Output', '10K', '$40.00', '$0.40'],
+    ['Input', '500K', '$8.00', '$4.00'],
+    ['New context', '100K', '', '$0.80'],
+    ['Rewritten', '400K', '', '$3.20'],
+    ['Total', '', '', '$4.80'],
+  ]);
+  expect(view).toHaveTextContent(
+    '66.7% of input was read from cache. It would have been 93.3% without rewrites.',
+  );
+  // One new conversation sent too little to explain the rest.
+  expect(view).not.toHaveTextContent('for the first time');
+  // Nobody chose how long this cache lasts.
+  expect(cells(view, '.interval-rewrites')).toEqual([
+    ['Time since last use', 'Rewrites', 'Tokens', 'Added cost'],
+    ['Under 5 minShould still have been cached', '3', '300K', '$2.28'],
+    ['5 min to 1 hourMay have expired', '1', '100K', '$0.76'],
+    ['Over 1 hour', '0', '—', '—'],
+    ['Total', '4', '400K', '$3.04'],
+  ]);
+  const share = (part: string) =>
+    view.querySelector<HTMLElement>(`.interval-strip [data-part='${part}']`)?.style.flexGrow;
+  expect(['cache_read', 'rewritten', 'new_context', 'input'].map(share)).toEqual([
+    '1000000',
+    '400000',
+    undefined,
+    '100000',
+  ]);
+  expect(notes(view)).toEqual([
+    'Covered by a plan. These are estimates at API rates, not charges.',
+  ]);
+});
+
+it('marks a cost as a minimum when part of it had no price', async () => {
+  const line = planLine({
+    unpriced: 3,
+    parts: intervalParts({
+      input: { tokens: 500_000, unpriced: 300_000, micros: 1_600_000, rate: 8_000_000 },
+      output: { tokens: 10_000, unpriced: 10_000, micros: 0 },
+      cache_read: { tokens: 1_000_000, micros: 400_000, rate: 400_000 },
+      resent: { tokens: 400_000, unpriced: 300_000, micros: 800_000 },
+    }),
+    rewrites: {
+      under_5m: { count: 3, tokens: 300_000, added_micros: 760_000, unpriced: 2, unexpired: 3 },
+      under_1h: { ...never, count: 1, tokens: 100_000, unpriced: 1 },
+      over_1h: never,
+    },
+  });
+  const { view } = await open(interval({ lines: [line, intervalLine()], total: line }));
+  expect(cells(view, '.interval-receipt').slice(1)).toEqual([
+    ['Cache read', '1M', '$0.40', '$0.40'],
+    ['Output', '10K', '—', '—'],
+    ['Input', '500K', '$8.00', '≥ $1.60'],
+    ['New context', '100K', '', '$0.80'],
+    ['Rewritten', '400K', '', '≥ $0.80'],
+    ['Total', '', '', '≥ $4.80'],
+  ]);
+  expect(cells(view, '.interval-rewrites').map((row) => row[3])).toEqual([
+    'Added cost',
+    '≥ $0.76',
+    '—',
+    '—',
+    '≥ $0.76',
+  ]);
+  expect(notes(view)[1]).toBe(
+    '3 of 40 completions had no price on file, so the cost is a minimum.',
+  );
+  expect(getByRole(view, 'combobox', { name: 'Showing' })).toHaveDisplayValue(
+    'gpt-6.3-astra via chatgpt, ≥ US$4.80 plan estimate',
+  );
+  fireEvent.click(getByRole(view, 'tab', { name: 'Trace' }));
+  expect(view.querySelector('.interval-figures')).toHaveTextContent(
+    'Cache read $0.40Output —Input ≥ $1.60Cache hit 66.7%',
+  );
+});
+
 it.each<[string, Partial<IntervalLine>, Partial<TimelineInterval>, string[], string[]]>([
-  [
-    'a subscription',
-    planLine({ unpriced: 2 }),
-    {},
-    [
-      '66.7% of input was read from cache. This provider doesn’t report cache writes, so rewrites can’t be detected.',
-    ],
-    [
-      'Covered by a plan. These are estimates at API rates, not charges.',
-      '2 of 40 completions had no price on file, so the cost is a minimum.',
-    ],
-  ],
   [
     'an unpriced model',
     planLine({
       micros: 0,
       unpriced: 40,
-      parts: intervalParts({ input: { tokens: 400, micros: 0 }, output: { tokens: 9, micros: 0 } }),
+      started_tokens: 0,
+      parts: intervalParts({
+        input: { tokens: 400, unpriced: 400, micros: 0 },
+        output: { tokens: 9, unpriced: 9, micros: 0 },
+      }),
     }),
     {},
     ['Where the tokens went', 'Input400——', 'TotalNot priced'],
@@ -173,6 +246,32 @@ it.each<[string, Partial<IntervalLine>, Partial<TimelineInterval>, string[], str
     { traced: 0, parts: intervalParts({ input: { tokens: 5, micros: 20, rate: 4_000_000 } }) },
     { undetailed: 1_300 },
     ['Request details this old aren’t kept, so rewrites can’t be detected.'],
+    [],
+  ],
+  [
+    'a model without a cache',
+    {
+      traced: 0,
+      reports_writes: false,
+      parts: intervalParts({ input: { tokens: 5, micros: 20, rate: 4_000_000 } }),
+    },
+    { uncached: 1_260 },
+    ['This model hasn’t reported using a cache, so nothing counts as a rewrite.'],
+    [],
+  ],
+  [
+    'conversations that only just began',
+    {
+      reports_writes: false,
+      started: 19,
+      started_tokens: 380_000,
+      parts: intervalParts({ input: { tokens: 381_000, micros: 20, rate: 4_000_000 } }),
+    },
+    {},
+    [
+      '0% of input was read from cache. 19 new conversations sent 380K for the first time.',
+      'Input381K$4.00',
+    ],
     [],
   ],
   [
@@ -261,8 +360,38 @@ it('traces conversations and the costliest completions', async () => {
     ['6:20:00 PM', '#1', 'Rewrote 102K, 18 min after last use', '105K', '500', '4 s', '$0.54'],
     ['6:01:00 PM', '#1', 'Started a conversation, wrote 40K', '40K', '500', '4 s', '$0.21'],
   ]);
-  expect(notes(view)).toEqual([
-    '40 completions came from providers that don’t report cache writes, so they can’t be traced to a conversation.',
+  expect(notes(view)).toEqual([]);
+});
+
+it('traces a conversation from what was read back alone', async () => {
+  const bars = [
+    intervalBar(start, { did: 'start', input: 40_000, cache_read: 0, cache_write: 0 }),
+    intervalBar(start + 18 * 60_000, {
+      did: 'rewrite',
+      input: 40_000,
+      cache_read: 10_000,
+      cache_write: 0,
+      rewritten: 30_000,
+      idle_ms: 18 * 60_000,
+    }),
+  ];
+  const { view } = await open(
+    interval({ conversations: [intervalConversation(bars, { line: 1 })] }),
+    'trace',
+  );
+  const [lane] = lanes(view);
+  const lost = lane!.querySelectorAll<HTMLElement>('.interval-bar')[1]!;
+  expect(lost.style.getPropertyValue('--read-to')).toBe('20.0%');
+  expect(lost.style.getPropertyValue('--known-to')).toBe('80.0%');
+  fireEvent.pointerOver(lane!.querySelector('.interval-gap')!);
+  expect(view.querySelector('.timeline-tip')).toHaveTextContent(
+    '18 min since last useThe cache may have expired',
+  );
+  fireEvent.click(lane!);
+  expect(cells(lane!.parentElement!, 'table').map((row) => row[1])).toEqual([
+    'What it did',
+    'Started a conversation, sent 40K',
+    'Rewrote 30K, 18 min after last use',
   ]);
 });
 
@@ -329,16 +458,20 @@ it('ranks completions without a price by their size', async () => {
 });
 
 it('shows six conversations first, then the rest, and counts those not listed', async () => {
-  const conversations = Array.from({ length: 8 }, () => intervalConversation([intervalBar(start)]));
-  const more = { conversations: 3, completions: 4, rewrites: 0, unpriced: 0, micros: 50_000 };
+  const conversations = Array.from({ length: 8 }, (_, i) =>
+    intervalConversation([intervalBar(start)], { unpriced: i ? 0 : 1 }),
+  );
+  const more = { conversations: 3, completions: 4, rewrites: 0, unpriced: 2, micros: 50_000 };
   const { view } = await open(interval({ conversations, more_conversations: more }), 'trace');
   expect(getByRole(view, 'heading', { name: /^11 conversations/ })).toBeVisible();
   expect(lanes(view)).toHaveLength(6);
-  fireEvent.click(getByRole(view, 'button', { name: '5 more conversations, US$0.17' }));
+  expect(lanes(view)[0]).toHaveTextContent('#1 ≥ $0.06');
+  expect(lanes(view)[1]).toHaveTextContent('#2 $0.06');
+  fireEvent.click(getByRole(view, 'button', { name: '5 more conversations, ≥ US$0.17' }));
   expect(lanes(view)).toHaveLength(8);
   expect(lanes(view)[6]).toHaveFocus();
   expect(lanes(view)[6]).toHaveTextContent('#7');
-  expect(notes(view)[0]).toBe('3 more conversations, US$0.05, not listed.');
+  expect(notes(view)[0]).toBe('3 more conversations, ≥ US$0.05, not listed.');
   expect(queryByRole(view, 'button', { name: /more conversations/ })).toBeNull();
 });
 
@@ -379,6 +512,13 @@ it.each<[string, Partial<TimelineInterval>, string[]]>([
     [
       '5 completions can’t be traced to a conversation because request details that old aren’t kept.',
       '1 completion ended before reporting full usage and isn’t traced.',
+    ],
+  ],
+  [
+    'partly without a cache',
+    { uncached: 40 },
+    [
+      '40 completions came from models that didn’t report using a cache, so they can’t be traced to a conversation.',
     ],
   ],
   [

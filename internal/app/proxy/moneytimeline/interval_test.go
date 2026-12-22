@@ -32,7 +32,8 @@ type call struct {
 	client, provider, model     string
 	input, read, w5, w1h, out   int64
 	thinking                    int64
-	sent                        int64
+	sent                        int64  // four bytes per token if zero
+	connection                  string // a WebSocket, which leaves sent unknown
 	finish                      string
 	protocol                    usagetap.Protocol
 	plan, noRequest, noLifetime bool
@@ -65,6 +66,12 @@ func insertCall(t *testing.T, db *sql.DB, id string, c call) {
 	if c.took == 0 {
 		c.took = 2
 	}
+	if c.sent == 0 {
+		c.sent = 4 * (c.input + c.read + c.w5 + c.w1h)
+	}
+	if c.connection != "" {
+		c.sent = -1
+	}
 	at := intervalStart.Add(time.Duration(c.at) * time.Second)
 	usage := &usagetap.ObservedUsage{Protocol: c.protocol, Usage: usagetap.Usage{
 		Input: c.input, CachedInput: c.read, CacheWrite: c.w5 + c.w1h, CacheWrite1h: &c.w1h, Output: c.out,
@@ -74,8 +81,11 @@ func insertCall(t *testing.T, db *sql.DB, id string, c call) {
 		usage.Usage.CacheWrite1h = nil
 	}
 	if c.protocol != usagetap.Messages {
-		usage.Usage.Input += c.read // these protocols count cached input twice
-		usage.Usage.CacheWrite, usage.Usage.CacheWrite1h = -1, nil
+		usage.Usage.Input += c.read + c.w5 // these protocols count cached input twice
+		usage.Usage.CacheWrite1h = nil
+		if c.w5 == 0 {
+			usage.Usage.CacheWrite = -1
+		}
 	}
 	card := testCard
 	card.Provider, card.Model = c.provider, c.model
@@ -98,7 +108,7 @@ func insertCall(t *testing.T, db *sql.DB, id string, c call) {
 		return
 	}
 	detail := map[string]any{
-		"caller_id": c.client, "provider": c.provider, "outcome": "complete", "sent": c.sent,
+		"caller_id": c.client, "provider": c.provider, "outcome": "complete", "sent": c.sent, "websocket_connection_id": c.connection,
 		"first_byte_ms": 500, "total_ms": c.took * 1000, "usage": rec.Usage,
 		"response_meta": usagetap.ResponseMetadata{State: "observed", Finish: c.finish},
 	}
@@ -200,20 +210,20 @@ func TestIntervalItemizesFrozenCosts(t *testing.T) {
 		{"charges stay whole", []call{{input: 1000, edit: func(r *MoneyRecord) {
 			r.Money = pricing.Money{Billing: "pay_as_you_go", Kind: "charged", Amount: new(int64(777)), Currency: "USD", Source: "invoice", AsOf: "2026-10-01"}
 		}}}, func(s *IntervalSummary) {
-			s.Micros, s.Parts.WholeMicros, s.Parts.Input = 777, 777, IntervalSpend{Tokens: 1000}
+			s.Micros, s.Parts.WholeMicros, s.Parts.Input = 777, 777, IntervalSpend{Tokens: 1000, Unpriced: 1000}
 		}},
 		// A split that does not add up to what was stored would be a guess.
 		{"unreproducible amounts stay whole", []call{{input: 1000, edit: func(r *MoneyRecord) { *r.Money.Amount++ }}}, func(s *IntervalSummary) {
-			s.Micros, s.Parts.WholeMicros, s.Parts.Input = 4001, 4001, IntervalSpend{Tokens: 1000}
+			s.Micros, s.Parts.WholeMicros, s.Parts.Input = 4001, 4001, IntervalSpend{Tokens: 1000, Unpriced: 1000}
 		}},
 		{"no price", []call{{input: 1000, edit: func(r *MoneyRecord) { r.Money = pricing.Money{Billing: "pay_as_you_go", Kind: "unpriced"} }}}, func(s *IntervalSummary) {
-			s.Unpriced, s.Parts.Input = 1, IntervalSpend{Tokens: 1000}
+			s.Unpriced, s.Parts.Input = 1, IntervalSpend{Tokens: 1000, Unpriced: 1000}
 		}},
 		{"another currency", []call{{input: 1000, edit: func(r *MoneyRecord) { r.Money.Currency = "AUD" }}}, func(s *IntervalSummary) {
-			s.OtherCurrency, s.Parts.Input = 1, IntervalSpend{Tokens: 1000}
+			s.OtherCurrency, s.Parts.Input = 1, IntervalSpend{Tokens: 1000, Unpriced: 1000}
 		}},
 		{"local models are free", []call{{input: 1000, edit: func(r *MoneyRecord) { r.Money = pricing.Money{Billing: "local", Kind: "none"} }}}, func(s *IntervalSummary) {
-			s.Parts.Input = IntervalSpend{Tokens: 1000}
+			s.Parts.Input = IntervalSpend{Tokens: 1000, Unpriced: 1000}
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -254,8 +264,9 @@ func TestIntervalFollowsConversations(t *testing.T) {
 	type link struct {
 		conversation int // 0 when not followed
 		did          Did
-		rewritten    int64
+		repeated     int64
 	}
+	const responses = usagetap.Responses
 	for _, tc := range []struct {
 		name    string
 		calls   []call
@@ -264,56 +275,149 @@ func TestIntervalFollowsConversations(t *testing.T) {
 		bands   IntervalRewrites
 	}{
 		{"reads what the last one cached", []call{
-			{at: 0, w5: 20_000, out: 500, sent: 1},
-			{at: 10, read: 20_000, w5: 1000, out: 500, sent: 2},
-			{at: 20, read: 21_000, w5: 1000, out: 500, sent: 3},
+			{at: 0, w5: 20_000, out: 500},
+			{at: 10, read: 20_000, w5: 1000, out: 500},
+			{at: 20, read: 21_000, w5: 1000, out: 500},
 		}, []link{{1, DidStart, 0}, {1, DidOutput, 0}, {1, DidOutput, 0}}, false, IntervalRewrites{}},
 		{"writes it again while still cached", []call{
-			{at: 0, w5: 20_000, out: 500, sent: 1},
-			{at: 10, read: 20_000, w5: 1000, out: 500, sent: 2},
-			{at: 100, w5: 22_000, out: 500, sent: 3},
+			{at: 0, w5: 20_000, out: 500},
+			{at: 10, read: 20_000, w5: 1000, out: 500},
+			{at: 100, w5: 22_000, out: 500},
 		}, []link{{1, DidStart, 0}, {1, DidOutput, 0}, {1, DidRewrite, 21_000}}, false,
 			IntervalRewrites{Under5m: RewriteBand{Count: 1, Tokens: 21_000, AddedMicros: 100_800, Unexpired: 1}}},
 		{"writes it again after a short cache expired", []call{
-			{at: 0, w5: 20_000, out: 500, sent: 1},
-			{at: 10, read: 20_000, w5: 1000, out: 500, sent: 2},
-			{at: 600, read: 5000, w5: 17_000, out: 500, sent: 3},
+			{at: 0, w5: 20_000, out: 500},
+			{at: 10, read: 20_000, w5: 1000, out: 500},
+			{at: 600, read: 5000, w5: 17_000, out: 500},
 		}, []link{{1, DidStart, 0}, {1, DidOutput, 0}, {1, DidRewrite, 16_000}}, false,
 			IntervalRewrites{Under1h: RewriteBand{Count: 1, Tokens: 16_000, AddedMicros: 76_800}}},
 		{"should have kept a one-hour cache", []call{
-			{at: 0, w1h: 20_000, out: 500, sent: 1},
-			{at: 10, read: 20_000, w1h: 1000, out: 500, sent: 2},
-			{at: 600, w1h: 22_000, out: 500, sent: 3},
+			{at: 0, w1h: 20_000, out: 500},
+			{at: 10, read: 20_000, w1h: 1000, out: 500},
+			{at: 600, w1h: 22_000, out: 500},
 		}, []link{{1, DidStart, 0}, {1, DidOutput, 0}, {1, DidRewrite, 21_000}}, false,
 			IntervalRewrites{Under1h: RewriteBand{Count: 1, Tokens: 21_000, AddedMicros: 163_800, Unexpired: 1}}},
 		{"resumes from before the interval", []call{
-			{at: -7300, w5: 20_000, out: 500, sent: 1},
-			{at: -7200, read: 20_000, w5: 1000, out: 500, sent: 2},
-			{at: 60, w5: 22_000, out: 500, sent: 3},
-		}, []link{{1, DidRewrite, 21_000}}, true,
-			IntervalRewrites{Over1h: RewriteBand{Count: 1, Tokens: 21_000, AddedMicros: 100_800}}},
-		{"forgets a conversation after a day", []call{
-			{at: -86_390, w5: 20_000, out: 500, sent: 1},
-			{at: -86_380, read: 20_000, w5: 1000, out: 500, sent: 2},
-			{at: 60, w5: 22_000, out: 500, sent: 3},
+			{at: -7200, w5: 50_000, out: 500},
+			{at: 60, w5: 52_000, out: 500},
+		}, []link{{1, DidRewrite, 50_000}}, true,
+			IntervalRewrites{Over1h: RewriteBand{Count: 1, Tokens: 50_000, AddedMicros: 240_000}}},
+		{"continues from before the interval", []call{
+			{at: -60, w5: 50_000, out: 500},
+			{at: 60, read: 50_000, w5: 100, out: 500},
+		}, []link{{1, DidRead, 0}}, true, IntervalRewrites{}},
+		{"recognizes a small context for an hour", []call{
+			{at: -7200, w5: 20_000, out: 500},
+			{at: -7190, read: 20_000, w5: 1000, out: 500},
+			{at: 60, w5: 22_000, out: 500},
 		}, []link{{1, DidStart, 0}}, false, IntervalRewrites{}},
-		{"needs more than a similar size", []call{
-			{at: 0, w5: 20_000, out: 500, sent: 5},
-			{at: 10, w5: 21_000, out: 500, sent: 6}, // a single completion proves too little
-			{at: 20, read: 21_000, w5: 100, out: 500, sent: 7},
-			{at: 30, w5: 21_700, out: 500, sent: 1}, // requests only grow
-		}, []link{{1, DidStart, 0}, {2, DidStart, 0}, {2, DidOutput, 0}, {3, DidStart, 0}}, false, IntervalRewrites{}},
-		{"keeps clients, models and concurrent calls apart", []call{
-			{at: 0, took: 60, w5: 20_000, sent: 1},
-			{at: 10, read: 20_000, w5: 100, sent: 2}, // the first has not finished
-			{at: 90, client: "phone", read: 20_000, w5: 100, sent: 2},
-			{at: 91, model: "haiku", read: 20_000, w5: 100, sent: 2},
+		{"forgets a conversation after a day", []call{
+			{at: -86_380, w5: 50_000, out: 500},
+			{at: 60, w5: 52_000, out: 500},
+		}, []link{{1, DidStart, 0}}, false, IntervalRewrites{}},
+		{"loses thinking and rewords the end", []call{
+			{at: 0, w5: 100_000, out: 9000, thinking: 8500},
+			{at: 10, w5: 97_000, out: 500},
+		}, []link{{1, DidStart, 0}, {1, DidRewrite, 97_000}}, false,
+			IntervalRewrites{Under5m: RewriteBand{Count: 1, Tokens: 97_000, AddedMicros: 465_600, Unexpired: 1}}},
+		{"drops images from a context too large to be new", []call{
+			{at: 0, w5: 200_000, sent: 4_000_000, out: 500},
+			{at: 10, w5: 120_000, out: 500},
+			{at: 20, w5: 59_000, out: 500}, // could be new
+		}, []link{{1, DidStart, 0}, {1, DidRewrite, 120_000}, {2, DidStart, 0}}, false,
+			IntervalRewrites{Under5m: RewriteBand{Count: 1, Tokens: 120_000, AddedMicros: 576_000, Unexpired: 1}}},
+		{"cannot be another conversation of a very different size", []call{
+			{at: 0, w5: 300_000, out: 500},
+			{at: 10, w5: 149_000, out: 500},
+			{at: 20, w5: 400_000, out: 500},
+		}, []link{{1, DidStart, 0}, {2, DidStart, 0}, {3, DidStart, 0}}, false, IntervalRewrites{}},
+		{"prefers the conversation with the same kind of text", []call{
+			{at: 0, took: 60, w5: 150_000, out: 500},
+			{at: 10, took: 60, w5: 151_000, sent: 1_000_000, out: 500},
+			{at: 100, w5: 151_500, out: 500},
+		}, []link{{1, DidStart, 0}, {2, DidStart, 0}, {1, DidRewrite, 150_000}}, false,
+			IntervalRewrites{Under5m: RewriteBand{Count: 1, Tokens: 150_000, AddedMicros: 720_000, Unexpired: 1}}},
+		{"prefers the conversation whose cache was read", []call{
+			{at: 0, w5: 50_000, out: 500},
+			{at: 5, w5: 60_000, sent: 420_000, out: 500},
+			{at: 10, read: 50_000, w5: 11_000, sent: 427_000, out: 500},
+		}, []link{{1, DidStart, 0}, {2, DidStart, 0}, {1, DidWrite, 0}}, false, IntervalRewrites{}},
+		{"does not mistake a large context for one of another size", []call{
+			{at: 0, w5: 70_000, out: 500},
+			{at: 10, w5: 65_000, out: 500},                // shrank
+			{at: 20, w5: 96_000, out: 500},                // grew
+			{at: 30, w5: 71_000, sent: 500_000, out: 500}, // other text
 		}, []link{{1, DidStart, 0}, {2, DidStart, 0}, {3, DidStart, 0}, {4, DidStart, 0}}, false, IntervalRewrites{}},
-		{"does not trace other protocols or partial usage", []call{
-			{at: 0, protocol: usagetap.Responses, input: 100, read: 5000, out: 900},
+		{"needs more than the size of a small context", []call{
+			{at: 0, w5: 20_000, out: 500},
+			{at: 10, w5: 21_000, out: 500}, // nothing shows that the first was cached
+			{at: 20, read: 21_000, w5: 100, out: 500},
+			{at: 30, w5: 21_500, out: 500}, // smaller than what it would continue
+			{at: 60, w5: 25_000, out: 500}, // too late to have grown so much
+		}, []link{{1, DidStart, 0}, {2, DidStart, 0}, {2, DidOutput, 0}, {3, DidStart, 0}, {4, DidStart, 0}}, false, IntervalRewrites{}},
+		{"cannot tell tiny contexts apart", []call{
+			{at: 0, w5: 5000, out: 500},
+			{at: 5, read: 5000, w5: 1000, out: 500},
+			{at: 10, w5: 7000, out: 500},
+		}, []link{{1, DidStart, 0}, {1, DidOutput, 0}, {2, DidStart, 0}}, false, IntervalRewrites{}},
+		{"keeps clients, models and concurrent calls apart", []call{
+			{at: 0, took: 60, w5: 20_000},
+			{at: 10, read: 20_000, w5: 100}, // the first has not finished
+			{at: 90, client: "phone", read: 20_000, w5: 100},
+			{at: 91, model: "haiku", read: 20_000, w5: 100},
+		}, []link{{1, DidStart, 0}, {2, DidStart, 0}, {3, DidStart, 0}, {4, DidStart, 0}}, false, IntervalRewrites{}},
+		{"does not trace partial usage or missing requests", []call{
 			{at: 1, w5: 20_000, edit: func(r *MoneyRecord) { r.Usage.Usage.Source = usagetap.Partial }},
 			{at: 2, w5: 20_000, noRequest: true},
-		}, []link{{0, DidOutput, 0}, {0, DidWrite, 0}, {0, DidWrite, 0}}, false, IntervalRewrites{}},
+		}, []link{{0, DidWrite, 0}, {0, DidWrite, 0}}, false, IntervalRewrites{}},
+
+		// From here on the provider caches everything and only reports reads.
+		{"reads back roughly what was sent", []call{
+			{at: 0, protocol: responses, input: 20_000, out: 500},
+			{at: 10, protocol: responses, read: 19_840, input: 1700, out: 500},
+			{at: 20, protocol: responses, read: 21_900, input: 600, out: 500}, // with the output
+		}, []link{{1, DidStart, 0}, {1, DidOutput, 0}, {1, DidOutput, 0}}, false, IntervalRewrites{}},
+		{"reads nothing back", []call{
+			{at: 0, protocol: responses, input: 20_000, out: 500},
+			{at: 10, protocol: responses, read: 19_840, input: 1700, out: 500},
+			{at: 20, protocol: responses, input: 22_500, out: 500},
+		}, []link{{1, DidStart, 0}, {1, DidOutput, 0}, {1, DidRewrite, 21_540}}, false,
+			IntervalRewrites{Under5m: RewriteBand{Count: 1, Tokens: 21_540, AddedMicros: 81_852, Unexpired: 1}}},
+		{"reads only the shared start of every request", []call{
+			{at: 0, protocol: responses, connection: "a", input: 100_000, out: 500},
+			{at: 400, protocol: responses, connection: "b", read: 8000, input: 94_000, out: 500},
+		}, []link{{1, DidStart, 0}, {1, DidRewrite, 92_000}}, false,
+			IntervalRewrites{Under1h: RewriteBand{Count: 1, Tokens: 92_000, AddedMicros: 349_600}}},
+		{"reads what others have in common", []call{
+			{at: 0, protocol: responses, input: 20_000, out: 500},
+			{at: 10, protocol: responses, read: 5000, input: 40_000, out: 500},
+			{at: 20, protocol: responses, read: 90_000, input: 500, out: 500},
+		}, []link{{1, DidStart, 0}, {2, DidStart, 0}, {3, DidStart, 0}}, false, IntervalRewrites{}},
+		{"knows only the size of a small context on a new connection", []call{
+			{at: 0, protocol: responses, connection: "a", input: 1500, out: 50},
+			{at: 5, protocol: responses, connection: "a", input: 9000, out: 50},  // too little lost to matter
+			{at: 10, protocol: responses, connection: "b", input: 9500, out: 50}, // nothing was ever reused
+			{at: 15, protocol: responses, connection: "b", read: 9500, input: 500, out: 50},
+			{at: 25, protocol: responses, connection: "c", input: 10_500, out: 50}, // soon enough
+			{at: 60, protocol: responses, connection: "d", input: 11_000, out: 50}, // too late
+		}, []link{{1, DidStart, 0}, {1, DidInput, 0}, {2, DidStart, 0}, {2, DidInput, 0}, {2, DidRewrite, 10_000}, {3, DidStart, 0}}, false,
+			IntervalRewrites{Under5m: RewriteBand{Count: 1, Tokens: 10_000, AddedMicros: 38_000, Unexpired: 1}}},
+		{"adds more than it reads back", []call{
+			{at: 0, protocol: responses, input: 20_000, out: 500},
+			{at: 10, protocol: responses, read: 20_000, input: 60_000, out: 500},
+		}, []link{{1, DidStart, 0}, {1, DidInput, 0}}, false, IntervalRewrites{}},
+		{"stays on its connection", []call{
+			{at: 0, protocol: responses, connection: "a", input: 3000, out: 50},
+			{at: 1, protocol: responses, connection: "b", input: 3000, out: 50},
+			{at: 5, protocol: responses, connection: "a", input: 90_000, out: 50},          // no size would tell
+			{at: 9, protocol: responses, connection: "a", read: 1500, input: 500, out: 50}, // cleared
+		}, []link{{1, DidStart, 0}, {2, DidStart, 0}, {1, DidRewrite, 3000}, {3, DidStart, 0}}, false,
+			IntervalRewrites{Under5m: RewriteBand{Count: 1, Tokens: 3000, AddedMicros: 11_400, Unexpired: 1}}},
+		{"has no cache to lose", []call{
+			{at: 0, protocol: responses, input: 100_000},
+			{at: 10, protocol: responses, input: 101_000},
+			{at: 11, protocol: responses, model: "other", input: 100, read: 100},
+		}, []link{{0, DidInput, 0}, {0, DidInput, 0}, {1, DidStart, 0}}, false, IntervalRewrites{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := intervalFixture(t)
@@ -344,7 +448,7 @@ func TestIntervalFollowsConversations(t *testing.T) {
 			}
 			var got []link
 			for _, c := range list {
-				got = append(got, link{number[c.conversation], c.did(), c.rewritten})
+				got = append(got, link{number[c.conversation], c.did(), c.repeated()})
 			}
 			if !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("links = %+v\nwant    %+v", got, tc.want)
@@ -362,18 +466,84 @@ func TestIntervalFollowsConversations(t *testing.T) {
 	}
 }
 
+func TestIntervalFollowsAutomaticCaches(t *testing.T) {
+	for _, protocol := range []usagetap.Protocol{usagetap.Responses, usagetap.ChatCompletions, usagetap.Gemini} {
+		db := intervalFixture(t)
+		insertCall(t, db, "a", call{at: 0, protocol: protocol, input: 50_000, out: 100})
+		insertCall(t, db, "b", call{at: 10, protocol: protocol, read: 49_900, input: 1100, out: 100})
+		insertCall(t, db, "c", call{at: 20, protocol: protocol, input: 52_000, out: 100})
+		line := readTestInterval(t, db, nil).Lines[0]
+		if line.Conversations != 1 || line.Started != 1 || line.Rewrites.Under5m.Count != 1 || line.Parts.Resent.Tokens != 51_000 {
+			t.Errorf("%s: %d conversations, %d started, rewrites %+v", protocol, line.Conversations, line.Started, line.Rewrites)
+		}
+	}
+}
+
+// Providers that don't report cache writes charge for lost context as input.
+func TestIntervalSplitsRepeatedContext(t *testing.T) {
+	db := intervalFixture(t)
+	insertCall(t, db, "a", call{at: 0, protocol: usagetap.Responses, input: 50_000})
+	insertCall(t, db, "b", call{at: 10, protocol: usagetap.Responses, read: 50_000, input: 1000})
+	insertCall(t, db, "c", call{at: 70, protocol: usagetap.Responses, read: 1000, input: 51_000})
+	insertCall(t, db, "d", call{at: 130, protocol: usagetap.Responses, input: 10_000, w5: 45_000})
+	got := readTestInterval(t, db, nil)
+	line := got.Lines[0]
+	want := IntervalParts{
+		Input:        IntervalSpend{Tokens: 112_000, Micros: 448_000, Rate: testCard.Input},
+		Output:       IntervalSpend{Rate: testCard.Output},
+		CacheRead:    IntervalSpend{Tokens: 51_000, Micros: 10_200, Rate: testCard.CacheRead},
+		CacheWrite5m: IntervalSpend{Rate: testCard.CacheWrite},
+		CacheWrite1h: IntervalSpend{Rate: testCard.CacheWrite1h},
+		CacheWrite:   IntervalSpend{Tokens: 45_000, Micros: 225_000, Rate: testCard.CacheWrite},
+		Rewritten:    IntervalSpend{Tokens: 45_000, Micros: 225_000},
+		Resent:       IntervalSpend{Tokens: 50_000 + 7000, Micros: 200_000 + 28_000},
+	}
+	if !reflect.DeepEqual(line.Parts, want) {
+		g, _ := json.Marshal(line.Parts)
+		w, _ := json.Marshal(want)
+		t.Errorf("parts %s\nwant  %s", g, w)
+	}
+	if got.Heaviest[0].Rewritten != 52_000 || got.Conversations[0].Rewrites != 2 {
+		t.Errorf("heaviest %+v of %d rewrites", got.Heaviest[0], got.Conversations[0].Rewrites)
+	}
+	// A bin never counts the same cost as both input and rewritten.
+	if want := (IntervalBin{Index: 1, Completions: 1, Input: 4000, CacheRead: 200, Rewritten: 200_000}); line.Bins[1] != want {
+		t.Errorf("bin = %+v, want %+v", line.Bins[1], want)
+	}
+}
+
+// The cost of a lost cache is only a minimum if some of it had no price.
+func TestIntervalCountsUnpricedRewrites(t *testing.T) {
+	db := intervalFixture(t)
+	unpriced := func(r *MoneyRecord) { r.Money = pricing.Money{Billing: "pay_as_you_go", Kind: "unpriced"} }
+	insertCall(t, db, "a", call{at: 0, protocol: usagetap.Responses, input: 50_000})
+	insertCall(t, db, "b", call{at: 10, protocol: usagetap.Responses, read: 50_000, input: 1000})
+	insertCall(t, db, "c", call{at: 20, protocol: usagetap.Responses, input: 52_000})
+	insertCall(t, db, "d", call{at: 30, protocol: usagetap.Responses, input: 53_000, edit: unpriced})
+	line := readTestInterval(t, db, nil).Lines[0]
+	if want := (RewriteBand{Count: 2, Tokens: 103_000, AddedMicros: 193_800, Unpriced: 1, Unexpired: 2}); line.Rewrites.Under5m != want {
+		t.Errorf("rewrites %+v, want %+v", line.Rewrites.Under5m, want)
+	}
+	if want := (IntervalSpend{Tokens: 103_000, Unpriced: 52_000, Micros: 204_000}); !reflect.DeepEqual(line.Parts.Resent, want) {
+		t.Errorf("resent %+v, want %+v", line.Parts.Resent, want)
+	}
+	if input := line.Parts.Input; input.Tokens != 156_000 || input.Unpriced != 53_000 || input.Micros != 412_000 {
+		t.Errorf("input %+v", input)
+	}
+}
+
 func TestIntervalSummarizesLines(t *testing.T) {
 	db := intervalFixture(t)
-	insertCall(t, db, "a", call{at: 0, took: 2, w5: 20_000, out: 300, sent: 1, finish: "tool_use"})
-	insertCall(t, db, "b", call{at: 61, took: 3, read: 20_000, w5: 1000, out: 600, sent: 2, finish: "tool_use"})
-	insertCall(t, db, "c", call{at: 65, took: 4, read: 21_000, w5: 1000, out: 20, sent: 3, finish: "end_turn"})
+	insertCall(t, db, "a", call{at: 0, took: 2, w5: 20_000, out: 300, finish: "tool_use"})
+	insertCall(t, db, "b", call{at: 61, took: 3, read: 20_000, w5: 1000, out: 600, finish: "tool_use"})
+	insertCall(t, db, "c", call{at: 65, took: 4, read: 21_000, w5: 1000, out: 20, finish: "end_turn"})
 	insertCall(t, db, "gemini", call{at: 70, provider: "g", model: "gemini", protocol: usagetap.Gemini, input: 100, finish: "STOP"})
 	insertCall(t, db, "old1", call{at: 80, provider: "g", model: "gemini", protocol: usagetap.Gemini, input: 100, noRequest: true})
 	insertCall(t, db, "old2", call{at: 81, provider: "g", model: "gemini", protocol: usagetap.Gemini, input: 100, noRequest: true})
 	insertCall(t, db, "error", call{at: 90, provider: "g", edit: func(r *MoneyRecord) { r.Usage, r.Money = nil, pricing.Money{Billing: "plan", Kind: "unmeasured"} }})
 	got := readTestInterval(t, db, nil)
-	if len(got.Lines) != 2 || got.Lines[0].Model != "claude" || got.Total.Completions != 6 || got.Undetailed != 2 {
-		t.Fatalf("lines = %+v, undetailed %d", got.Lines, got.Undetailed)
+	if len(got.Lines) != 2 || got.Lines[0].Model != "claude" || got.Total.Completions != 6 {
+		t.Fatalf("lines = %+v", got.Lines)
 	}
 	if want := []ProviderCount{{"g", 1}}; !reflect.DeepEqual(got.OtherRequests, want) {
 		t.Errorf("other requests = %v, want %v", got.OtherRequests, want)
@@ -381,6 +551,9 @@ func TestIntervalSummarizesLines(t *testing.T) {
 	claude, gemini := got.Lines[0], got.Lines[1]
 	if claude.CalledTools != 2 || claude.Finished != 1 || claude.Conversations != 1 || claude.Traced != 3 || !claude.ReportsWrites {
 		t.Errorf("claude = %+v", claude)
+	}
+	if claude.Started != 1 || claude.StartedTokens != 20_000 {
+		t.Errorf("%d conversations started with %d tokens", claude.Started, claude.StartedTokens)
 	}
 	if claude.MedianContext != 21_000 || *claude.MedianFirstByteMS != 500 || *claude.MedianTokensPerSecond != 240 {
 		t.Errorf("medians = %d %d %d", claude.MedianContext, *claude.MedianFirstByteMS, *claude.MedianTokensPerSecond)
@@ -403,10 +576,29 @@ func TestIntervalSummarizesLines(t *testing.T) {
 	}
 }
 
+func TestIntervalCountsWhatItCannotTrace(t *testing.T) {
+	db := intervalFixture(t)
+	partial := func(r *MoneyRecord) { r.Usage.Usage.Source = usagetap.Partial }
+	insertCall(t, db, "traced", call{at: 0, w5: 100})
+	insertCall(t, db, "old", call{at: 1, w5: 100, noRequest: true})
+	insertCall(t, db, "stopped", call{at: 2, w5: 100, edit: partial})
+	insertCall(t, db, "stopped too", call{at: 3, protocol: usagetap.Gemini, input: 100, edit: partial})
+	insertCall(t, db, "no cache", call{at: 4, protocol: usagetap.TypeSafeSystemOne, input: 100})
+	insertCall(t, db, "never read", call{at: 5, protocol: usagetap.ChatCompletions, input: 100})
+	insertCall(t, db, "no tokens", call{at: 6, protocol: usagetap.ExaSearch, edit: func(r *MoneyRecord) {
+		r.Usage.Usage = usagetap.Usage{Input: -1, CachedInput: -1, CacheWrite: -1, Output: -1, Reasoning: -1, Total: -1, Source: usagetap.Unknown}
+		r.Money = pricing.Money{Billing: "pay_as_you_go", Kind: "estimated", Amount: new(int64(700)), Currency: "USD", Source: "fixture", AsOf: "2026-10-01"}
+	}})
+	got := readTestInterval(t, db, nil)
+	if got.Total.Completions != 7 || got.Undetailed != 1 || got.Unfinished != 2 || got.Uncached != 3 {
+		t.Errorf("of %d completions %d undetailed, %d unfinished, %d uncached", got.Total.Completions, got.Undetailed, got.Unfinished, got.Uncached)
+	}
+}
+
 func TestIntervalBoundsConversations(t *testing.T) {
 	db := intervalFixture(t)
 	for i := range maxConversations + 3 {
-		insertCall(t, db, fmt.Sprintf("%03d", i), call{at: i, client: fmt.Sprint("client", i), w5: int64(100_000 - i*1000), sent: 1})
+		insertCall(t, db, fmt.Sprintf("%03d", i), call{at: i, client: fmt.Sprint("client", i), w5: int64(100_000 - i*1000)})
 	}
 	got := readTestInterval(t, db, nil)
 	if len(got.Conversations) != maxConversations || got.Conversations[0].Micros != 500_000 {

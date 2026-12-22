@@ -61,6 +61,8 @@ export interface IntervalQuery {
 /** What tokens of one kind cost, at a frozen price in micros per million. */
 export interface IntervalSpend {
   tokens: number;
+  /** Tokens without a price of their own, which `micros` leaves out. */
+  unpriced?: number;
   micros: number;
   /** The listed price when `tokens` is zero; absent when unknown or mixed. */
   rate?: number;
@@ -76,8 +78,10 @@ export interface IntervalParts {
   cache_write_1h: IntervalSpend;
   /** Cache writes whose lifetime was not reported. */
   cache_write: IntervalSpend;
-  /** Part of the cache writes: context that the cache had already held. */
+  /** Part of the cache writes: context that a cache had already held. */
   rewritten: IntervalSpend;
+  /** The same as a part of `input`, for providers that don't report cache writes. */
+  resent: IntervalSpend;
   /** Charged or priced per request rather than per token. */
   whole_micros: number;
 }
@@ -92,11 +96,14 @@ export interface IntervalSummary {
 export interface RewriteBand {
   count: number;
   tokens: number;
-  /** Cost of writing the tokens again, beyond what reading them would have cost. */
+  /** Cost of sending the tokens again, beyond what reading them would have cost. */
   added_micros: number;
-  /** Rewrites that came within the lifetime of the lost cache. */
+  /** Rewrites without a price, which `added_micros` leaves out. */
+  unpriced: number;
+  /** Caches that were lost within their lifetime. */
   unexpired: number;
 }
+/** `input` and `new_context` leave out what is `rewritten`. */
 export interface IntervalBin {
   index: number;
   completions: number;
@@ -116,6 +123,10 @@ export interface IntervalLine extends IntervalSummary {
   /** Completions tied to a conversation. */
   traced: number;
   conversations: number;
+  /** Conversations that began here. */
+  started: number;
+  /** Context they began with, apart from what was read from a shared cache. */
+  started_tokens: number;
   called_tools: number;
   finished: number;
   /** By time since the conversation last used its cache. */
@@ -134,6 +145,7 @@ export interface IntervalCompletion {
   input: number;
   cache_read: number;
   cache_write: number;
+  /** Part of `cache_write`, or else of `input`. */
   rewritten?: number;
   output: number;
   duration_ms: number;
@@ -171,6 +183,8 @@ export interface TimelineInterval {
   undetailed: number;
   /** Completions that ended before reporting full usage. */
   unfinished: number;
+  /** Completions by models that reported no use of a cache, which leaves nothing to trace. */
+  uncached: number;
   /** Requests that reported no usage. */
   other_requests: { provider: string; requests: number }[];
 }

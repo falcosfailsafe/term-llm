@@ -9,7 +9,7 @@ import type {
 
 const minute = 60_000;
 const none: IntervalSpend = { tokens: 0, micros: 0 };
-const noBand = { count: 0, tokens: 0, added_micros: 0, unexpired: 0 };
+const noBand = { count: 0, tokens: 0, added_micros: 0, unpriced: 0, unexpired: 0 };
 
 export function intervalParts(extra: Partial<IntervalParts> = {}): IntervalParts {
   return {
@@ -21,6 +21,7 @@ export function intervalParts(extra: Partial<IntervalParts> = {}): IntervalParts
     cache_write_1h: none,
     cache_write: none,
     rewritten: none,
+    resent: none,
     whole_micros: 0,
     ...extra,
   };
@@ -48,11 +49,13 @@ export function intervalLine(extra: Partial<IntervalLine> = {}): IntervalLine {
     reports_writes: true,
     traced: 1_260,
     conversations: 2,
+    started: 1,
+    started_tokens: 40_000,
     called_tools: 1_200,
     finished: 60,
     rewrites: {
-      under_5m: { count: 2, tokens: 600_000, added_micros: 2_880_000, unexpired: 2 },
-      under_1h: { count: 1, tokens: 200_000, added_micros: 960_000, unexpired: 0 },
+      under_5m: { ...noBand, count: 2, tokens: 600_000, added_micros: 2_880_000, unexpired: 2 },
+      under_1h: { ...noBand, count: 1, tokens: 200_000, added_micros: 960_000 },
       over_1h: noBand,
     },
     bins: [
@@ -84,7 +87,7 @@ export function intervalLine(extra: Partial<IntervalLine> = {}): IntervalLine {
   };
 }
 
-/** A subscription whose provider doesn't report cache writes. */
+/** A subscription that lost its cache four times, seen only from what was read back. */
 export function planLine(extra: Partial<IntervalLine> = {}): IntervalLine {
   return intervalLine({
     provider: 'chatgpt',
@@ -96,22 +99,29 @@ export function planLine(extra: Partial<IntervalLine> = {}): IntervalLine {
       input: { tokens: 500_000, micros: 4_000_000, rate: 8_000_000 },
       output: { tokens: 10_000, micros: 400_000, rate: 40_000_000 },
       cache_read: { tokens: 1_000_000, micros: 400_000, rate: 400_000 },
+      resent: { tokens: 400_000, micros: 3_200_000 },
     }),
     reports_writes: false,
-    traced: 0,
-    conversations: 0,
+    traced: 40,
+    conversations: 3,
+    started: 1,
+    started_tokens: 60_000,
     called_tools: 0,
     finished: 0,
-    rewrites: { under_5m: noBand, under_1h: noBand, over_1h: noBand },
+    rewrites: {
+      under_5m: { ...noBand, count: 3, tokens: 300_000, added_micros: 2_280_000, unexpired: 3 },
+      under_1h: { ...noBand, count: 1, tokens: 100_000, added_micros: 760_000 },
+      over_1h: noBand,
+    },
     bins: [
       {
         index: 5,
         completions: 40,
-        input: 4_000_000,
+        input: 800_000,
         output: 400_000,
         cache_read: 400_000,
         new_context: 0,
-        rewritten: 0,
+        rewritten: 3_200_000,
         whole: 0,
       },
     ],
@@ -152,7 +162,7 @@ export function intervalConversation(
   };
 }
 
-/** One busy hour from `start` on two models, one of which can be traced. */
+/** One busy hour from `start` on two models. */
 export function timelineInterval(
   start: number,
   extra: Partial<TimelineInterval> = {},
@@ -195,6 +205,7 @@ export function timelineInterval(
         cache_read: { tokens: 10_000_000, micros: 2_200_000, mixed_rates: true },
         cache_write_5m: { tokens: 1_000_000, micros: 5_000_000, rate: 5_000_000 },
         rewritten: { tokens: 800_000, micros: 4_000_000 },
+        resent: { tokens: 400_000, micros: 3_200_000 },
       }),
     },
     lines: [intervalLine(), planLine()],
@@ -209,6 +220,7 @@ export function timelineInterval(
     ],
     undetailed: 0,
     unfinished: 0,
+    uncached: 0,
     other_requests: [],
     ...extra,
   };

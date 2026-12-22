@@ -1,12 +1,15 @@
 import type {
   IntervalBin,
   IntervalLine,
+  IntervalParts,
   IntervalSpend,
   RewriteBand,
   TimelineInterval,
 } from '../src/api/proxy-timeline';
 import { el } from './dom';
+import { amountNodes } from './timeline-breakdown';
 import {
+  atLeast,
   contextTokens,
   counted,
   headerRow,
@@ -19,10 +22,10 @@ import {
   ratio,
   rowHeader,
   size,
+  spendAmount,
   strip,
   swatch,
-  writtenMicros,
-  writtenTokens,
+  writes,
   type IntervalFormat,
   type PartName,
 } from './timeline-interval';
@@ -66,9 +69,6 @@ export function explainView(
   return view;
 }
 
-/** False for tokens that were not priced one by one. */
-const hasRate = (spend: IntervalSpend) => spend.rate !== undefined || !!spend.mixed_rates;
-
 function receipt(line: IntervalLine, format: IntervalFormat): HTMLElement {
   const { parts } = line;
   const body = el('tbody');
@@ -81,29 +81,45 @@ function receipt(line: IntervalLine, format: IntervalFormat): HTMLElement {
         rowHeader(swatch(part), label),
         el('td', spend.tokens ? size(spend.tokens) : muted('none')),
         el('td', muted(rate)),
-        el('td', spend.tokens && hasRate(spend) ? format.money(spend.micros) : muted('—')),
+        el('td', ...spendAmount(spend, format)),
       ),
     );
   }
   /** Part of the row above it. */
-  function share(label: string, tokens: number, cost: string, part?: PartName) {
+  function share(label: string, spend: IntervalSpend, part?: PartName) {
     const node = el(
       'tr',
       rowHeader(...(part ? [swatch(part)] : []), label),
-      el('td', size(tokens)),
+      el('td', size(spend.tokens)),
       el('td'),
-      el('td', cost),
+      el('td', ...spendAmount(spend, format)),
     );
     node.className = 'interval-share';
     body.append(node);
   }
-  if (line.reports_writes || writtenTokens(parts)) writeRows(line, format, row, share);
+  /** Tells context sent for the first time from what a cache had already held. */
+  function split(
+    { tokens, micros, unpriced = 0 }: IntervalSpend,
+    again: IntervalSpend,
+    part: PartName,
+    label = (text: string) => text,
+  ) {
+    if (!again.tokens) return;
+    const first = {
+      tokens: tokens - again.tokens,
+      micros: micros - again.micros,
+      unpriced: unpriced - (again.unpriced ?? 0),
+    };
+    share(label('New context'), first, part);
+    share(label('Rewritten'), again, 'rewritten');
+  }
+  if (line.reports_writes || writes(parts).tokens) writeRows(parts, row, split);
   row('cache_read', 'Cache read', parts.cache_read);
   row('output', 'Output', parts.output);
   const { thinking } = parts;
-  if (thinking.tokens)
-    share('Thinking', thinking.tokens, hasRate(parts.output) ? format.money(thinking.micros) : '');
+  if (thinking.tokens) share('Thinking', thinking);
   row('input', 'Input', parts.input);
+  split(parts.input, parts.resent, 'input');
   if (parts.whole_micros)
     body.append(
       el(
@@ -114,24 +130,30 @@ function receipt(line: IntervalLine, format: IntervalFormat): HTMLElement {
         el('td', format.money(parts.whole_micros)),
       ),
     );
-  const total = isPriced(line) ? format.money(line.micros) : 'Not priced';
+  const total = isPriced(line)
+    ? amountNodes(atLeast(format.money(line.micros), line.unpriced))
+    : ['Not priced'];
   const kind = el('span', 'Kind');
   kind.className = 'visually-hidden';
   const table = el(
     'table',
     headerRow(kind, 'Tokens', 'Per million', 'Cost'),
     body,
-    el('tfoot', el('tr', rowHeader('Total'), el('td'), el('td'), el('td', total))),
+    el('tfoot', el('tr', rowHeader('Total'), el('td'), el('td'), el('td', ...total))),
   );
   table.className = 'interval-receipt';
   return table;
 }
 
 function writeRows(
-  { parts }: IntervalLine,
-  format: IntervalFormat,
+  parts: IntervalParts,
   row: (part: PartName, label: string, spend: IntervalSpend) => void,
-  share: (label: string, tokens: number, cost: string, part: PartName) => void,
+  split: (
+    spend: IntervalSpend,
+    again: IntervalSpend,
+    part: PartName,
+    label: (text: string) => string,
+  ) => void,
 ) {
   const rows: [string, IntervalSpend][] = [
     ['Cache write, 5m', parts.cache_write_5m],
@@ -141,19 +163,9 @@ function writeRows(
   const used = rows.filter(([, spend]) => spend.tokens);
   for (const [label, spend] of used.length ? used : rows.slice(0, 1))
     row('cache_write', label, spend);
-  const { rewritten } = parts;
-  if (rewritten.tokens) {
-    const label = (text: string) => (used.length > 1 ? `All writes, ${text.toLowerCase()}` : text);
-    const cost = (micros: number) =>
-      used.some(([, spend]) => hasRate(spend)) ? format.money(micros) : '';
-    share(
-      label('New context'),
-      writtenTokens(parts) - rewritten.tokens,
-      cost(writtenMicros(parts) - rewritten.micros),
-      'new_context',
-    );
-    share(label('Rewritten'), rewritten.tokens, cost(rewritten.micros), 'rewritten');
-  }
+  split(writes(parts), parts.rewritten, 'new_context', (text) =>
+    used.length > 1 ? `All writes, ${text.toLowerCase()}` : text,
+  );
   // An unused one-hour cache is the alternative, so keep its price in view.
   if (!parts.cache_write_1h.tokens && !parts.cache_write.tokens)
     row('cache_write', 'Cache write, 1h', parts.cache_write_1h);
@@ -168,16 +180,16 @@ function cacheUse(
   const context = contextTokens(parts);
   if (!context) return [el('p', 'No input tokens were reported.')];
   const read = parts.cache_read.tokens;
-  const rewritten = parts.rewritten.tokens;
+  const rewritten = parts.rewritten.tokens + parts.resent.tokens;
   const bar = strip([
     ['cache_read', read],
     ['rewritten', rewritten],
-    ['new_context', writtenTokens(parts) - rewritten],
-    ['input', parts.input.tokens],
+    ['new_context', writes(parts).tokens - parts.rewritten.tokens],
+    ['input', parts.input.tokens - parts.resent.tokens],
   ]);
   const summary = el('p', el('b', ratio(read, context)), ' of input was read from cache.');
-  if (!line.reports_writes)
-    summary.append(' This provider doesn’t report cache writes, so rewrites can’t be detected.');
+  if (!line.traced && !read && !line.reports_writes)
+    summary.append(' This model hasn’t reported using a cache, so nothing counts as a rewrite.');
   else if (!line.traced)
     summary.append(
       interval.undetailed
@@ -191,15 +203,25 @@ function cacheUse(
       ' without rewrites.',
     );
   else if (read) summary.append(' Every conversation reused what it had cached.');
+  // The other reason for a low share, unless it is too small to matter.
+  if (line.started_tokens >= context / 10)
+    summary.append(
+      ` ${counted(line.started, 'new conversation')} sent ${size(line.started_tokens)} for the first time.`,
+    );
   if (!rewritten) return [bar, summary];
 
+  // Other caches are automatic, and promise no lifetime.
+  const chosen = line.reports_writes;
+  const expiry = 'May have expired';
   const bands: [string, RewriteBand, string][] = [
     ['Under 5 min', rewrites.under_5m, 'Should still have been cached'],
-    ['5 min to 1 hour', rewrites.under_1h, '1h cache would have kept it'],
-    ['Over 1 hour', rewrites.over_1h, 'Expired either way'],
+    ['5 min to 1 hour', rewrites.under_1h, chosen ? '1h cache would have kept it' : expiry],
+    ['Over 1 hour', rewrites.over_1h, chosen ? 'Expired either way' : expiry],
   ];
-  const added = bands.reduce((sum, [, band]) => sum + band.added_micros, 0);
-  const cost = (micros: number) => (micros ? format.money(micros) : '—');
+  const sum = (key: 'count' | 'added_micros' | 'unpriced') =>
+    bands.reduce((total, [, band]) => total + band[key], 0);
+  const cost = (micros: number, unpriced: number) =>
+    micros ? amountNodes(atLeast(format.money(micros), unpriced)) : ['—'];
   const table = el(
     'table',
     headerRow('Time since last use', 'Rewrites', 'Tokens', 'Added cost'),
@@ -215,7 +237,7 @@ function cacheUse(
           rowHeader(label, ...(band.count ? [el('small', band.unexpired ? kept : expired)] : [])),
           el('td', band.count.toLocaleString()),
           el('td', band.count ? size(band.tokens) : '—'),
-          el('td', cost(band.added_micros)),
+          el('td', ...cost(band.added_micros, band.unpriced)),
         );
         if (!band.count) row.className = 'interval-muted';
         return row;
@@ -226,9 +248,9 @@ function cacheUse(
       el(
         'tr',
         rowHeader('Total'),
-        el('td', bands.reduce((sum, [, band]) => sum + band.count, 0).toLocaleString()),
+        el('td', sum('count').toLocaleString()),
         el('td', size(rewritten)),
-        el('td', cost(added)),
+        el('td', ...cost(sum('added_micros'), sum('unpriced'))),
       ),
     ),
   );
