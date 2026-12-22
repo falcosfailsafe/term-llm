@@ -1774,7 +1774,7 @@ test('unconfirmed send warnings fit the iPhone screen and confirm dismissal in p
   const assertFits = async (state: string) => {
     const layout = await page.evaluate(() => {
       const rect = (element: Element) => element.getBoundingClientRect();
-      const actions = /^(Check status|Dismiss warning|Keep warning|Dismiss anyway)$/;
+      const actions = /^(Check status|Discard message|Keep message|Discard anyway)$/;
       return {
         width: innerWidth,
         height: innerHeight,
@@ -1819,10 +1819,10 @@ test('unconfirmed send warnings fit the iPhone screen and confirm dismissal in p
   await expect(lost.getByText('+1 more')).toBeVisible();
   await expect(active).toBeVisible();
 
-  const opener = lost.getByRole('button', { name: 'Dismiss warning' });
+  const opener = lost.getByRole('button', { name: 'Discard message' });
   const tapped = (await opener.boundingBox())!;
   await opener.tap();
-  const keep = lost.getByRole('button', { name: 'Keep warning' });
+  const keep = lost.getByRole('button', { name: 'Keep message' });
   await expect(keep).toBeFocused();
   await assertFits('confirming');
   // The safe choice takes the opener's place, so a repeated tap keeps the warning.
@@ -1839,7 +1839,7 @@ test('unconfirmed send warnings fit the iPhone screen and confirm dismissal in p
   await page.keyboard.press('Escape');
   await expect(opener).toBeFocused();
   await opener.tap();
-  await lost.getByRole('button', { name: 'Dismiss anyway' }).tap();
+  await lost.getByRole('button', { name: 'Discard anyway' }).tap();
   await expect(lost).toHaveCount(0);
   // Dismissal never raises the on-screen keyboard; the open chat's warning stays.
   await expect(page.getByRole('textbox', { name: 'Message', exact: true })).not.toBeFocused();

@@ -719,7 +719,7 @@
 }
 
 /* Unconfirmed sends. A send whose outcome is unknown may still be running, so
-   its notice and the dismissal acknowledgement share one card above the input:
+   its notice and the discard acknowledgement share one card above the input:
    confirming swaps the actions in place instead of reflowing the composer. */
 .unconfirmed-sends {
   display: flex;

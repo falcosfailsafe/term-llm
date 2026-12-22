@@ -70,24 +70,24 @@ it.each([
       await act(async () => finishCheck());
       expect(checkStatus).not.toHaveAttribute('aria-busy');
 
-      fireEvent.click(screen.getByRole('button', { name: 'Dismiss warning' }));
-      const confirmation = screen.getByRole('group', { name: 'Confirm warning dismissal' });
-      expect(confirmation).toHaveAccessibleDescription(/dismissing does not cancel it/);
-      const keep = within(confirmation).getByRole('button', { name: 'Keep warning' });
+      fireEvent.click(screen.getByRole('button', { name: 'Discard message' }));
+      const confirmation = screen.getByRole('group', { name: 'Confirm discard' });
+      expect(confirmation).toHaveAccessibleDescription(/discarding does not cancel it/);
+      const keep = within(confirmation).getByRole('button', { name: 'Keep message' });
       expect(keep).toHaveFocus();
       fireEvent.keyDown(keep, { key: 'Escape' });
       expect(pageKeys).not.toHaveBeenCalled();
-      expect(screen.queryByRole('group', { name: 'Confirm warning dismissal' })).toBeNull();
-      expect(screen.getByRole('button', { name: 'Dismiss warning' })).toHaveFocus();
+      expect(screen.queryByRole('group', { name: 'Confirm discard' })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Discard message' })).toHaveFocus();
       expect(store.sendBlocked.value).toBe(true);
 
-      fireEvent.click(screen.getByRole('button', { name: 'Dismiss warning' }));
-      fireEvent.click(screen.getByRole('button', { name: 'Keep warning' }));
-      expect(screen.getByRole('button', { name: 'Dismiss warning' })).toHaveFocus();
+      fireEvent.click(screen.getByRole('button', { name: 'Discard message' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Keep message' }));
+      expect(screen.getByRole('button', { name: 'Discard message' })).toHaveFocus();
       expect(store.sendBlocked.value).toBe(true);
 
-      fireEvent.click(screen.getByRole('button', { name: 'Dismiss warning' }));
-      fireEvent.click(screen.getByRole('button', { name: 'Dismiss anyway' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Discard message' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Discard anyway' }));
       expect(store.sendBlocked.value).toBe(false);
       expect(screen.queryByText(/Could not confirm whether this was sent/)).toBeNull();
       // Unlocking hands focus to the message box, except where that would
@@ -116,20 +116,20 @@ it("never carries an open dismissal acknowledgement to another conversation's wa
     </StoreContext.Provider>,
   );
   try {
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss warning' }));
-    expect(screen.getByRole('button', { name: 'Keep warning' })).toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'Discard message' }));
+    expect(screen.getByRole('button', { name: 'Keep message' })).toHaveFocus();
     // Focus has moved on (say, to the chat list) before the switch lands.
     const elsewhere = screen.getByRole('textbox', { name: 'Message' });
     elsewhere.focus();
     act(() => {
       store.activeSessionId.value = 's2';
     });
-    expect(screen.queryByRole('group', { name: 'Confirm warning dismissal' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Confirm discard' })).toBeNull();
     expect(elsewhere).toHaveFocus();
     act(() => {
       store.activeSessionId.value = 's1';
     });
-    expect(screen.queryByRole('group', { name: 'Confirm warning dismissal' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Confirm discard' })).toBeNull();
     expect(store.pendingIntents.value.s1[0].state).toBe('unconfirmed');
     expect(store.pendingIntents.value.s2[0].state).toBe('unconfirmed');
   } finally {
@@ -150,7 +150,7 @@ it('keeps local new-chat warnings, one per owner, in the composer and in a deleg
   try {
     const region = screen.getByRole('region', { name: 'Unconfirmed new conversations' });
     expect(region.closest('.composer-inner')).not.toBeNull();
-    expect(within(region).getAllByRole('button', { name: 'Dismiss warning' })).toHaveLength(1);
+    expect(within(region).getAllByRole('button', { name: 'Discard message' })).toHaveLength(1);
     expect(within(region).getByText('first part')).toBeInTheDocument();
     expect(within(region).getByText('second part')).toBeInTheDocument();
 
@@ -167,12 +167,9 @@ it('keeps local new-chat warnings, one per owner, in the composer and in a deleg
     expect(screen.queryByRole('textbox', { name: 'Message' })).toBeNull();
     const standalone = screen.getByRole('region', { name: 'Unconfirmed new conversations' });
     expect(within(standalone).getByText('first part')).toBeInTheDocument();
-    fireEvent.click(within(standalone).getByRole('button', { name: 'Dismiss warning' }));
-    fireEvent.click(within(standalone).getByRole('button', { name: 'Dismiss anyway' }));
-    expect(store.pendingIntents.value.draft_lost.map((intent) => intent.state)).toEqual([
-      'dismissed-unconfirmed',
-      'dismissed-unconfirmed',
-    ]);
+    fireEvent.click(within(standalone).getByRole('button', { name: 'Discard message' }));
+    fireEvent.click(within(standalone).getByRole('button', { name: 'Discard anyway' }));
+    expect(store.pendingIntents.value.draft_lost).toBeUndefined();
     expect(view.container).toBeEmptyDOMElement();
   } finally {
     view.unmount();
@@ -208,17 +205,17 @@ it('offers read-only Check status and warning-confirmed Dismiss, never Retry or 
     expect(view.container.querySelector('.interrupt-spinner')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Check status' }));
     expect(check).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss warning' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard message' }));
     expect(store.sendBlocked.value).toBe(true);
-    expect(screen.getByText(/dismissing does not cancel it/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Keep warning' }));
+    expect(screen.getByText(/discarding does not cancel it/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep message' }));
     expect(store.sendBlocked.value).toBe(true);
-    expect(screen.queryByRole('button', { name: 'Dismiss anyway' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss warning' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss anyway' }));
+    expect(screen.queryByRole('button', { name: 'Discard anyway' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Discard message' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard anyway' }));
     expect(confirm).not.toHaveBeenCalled();
     expect(store.sendBlocked.value).toBe(false);
-    expect(store.pendingIntents.value.s1[0].state).toBe('dismissed-unconfirmed');
+    expect(store.pendingIntents.value.s1).toBeUndefined();
     expect(store.prompt.value).toBe('');
     expect(store.endpoints.createResponse).not.toHaveBeenCalled();
     expect(store.endpoints.cancelResponse).not.toHaveBeenCalled();
@@ -302,10 +299,10 @@ it('exposes an ambiguous real new-chat send under its original local owner after
       uploadId: `upl_${'a'.repeat(43)}`,
     });
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss warning' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss anyway' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard message' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard anyway' }));
     expect(confirm).not.toHaveBeenCalled();
-    expect(restored.pendingIntents.value[ownerId][0].state).toBe('dismissed-unconfirmed');
+    expect(restored.pendingIntents.value[ownerId]).toBeUndefined();
     expect(
       screen.queryByRole('region', { name: 'Unconfirmed new conversations' }),
     ).not.toBeInTheDocument();
@@ -321,7 +318,7 @@ it('exposes an ambiguous real new-chat send under its original local owner after
   }
 });
 
-it('opens an hour-old unconfirmed send with an enabled composer and dismisses its transcript badge', async () => {
+it('opens an hour-old unconfirmed send with an enabled composer and discards it from the transcript', async () => {
   const store = activeUnconfirmedStore();
   store.runEngine.trackIntent('s1', {
     ...unconfirmed('client-one', 'possibly sent'),
@@ -337,10 +334,10 @@ it('opens an hour-old unconfirmed send with an enabled composer and dismisses it
   try {
     expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
     expect(screen.getByText('delivery unconfirmed')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss warning' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss anyway' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard message' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard anyway' }));
     expect(screen.queryByText('delivery unconfirmed')).not.toBeInTheDocument();
-    expect(screen.getByText('possibly sent')).toBeInTheDocument();
+    expect(screen.queryByText('possibly sent')).not.toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('A different message');
     expect(store.endpoints.createResponse).not.toHaveBeenCalled();
     expect(store.endpoints.cancelResponse).not.toHaveBeenCalled();

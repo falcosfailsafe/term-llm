@@ -10,7 +10,7 @@ import { Icon } from './Icon';
 const PREVIEW_ATTACHMENTS = 2;
 
 // Focusing the message box on a touch-only device would raise the on-screen
-// keyboard, so dismissal only moves focus there for keyboard and pointer users.
+// keyboard, so discarding only moves focus there for keyboard and pointer users.
 // Same check as ChipPicker and the composer's return key.
 function touchOnly(): boolean {
   return Boolean(globalThis.matchMedia?.('(hover: none) and (pointer: coarse)').matches);
@@ -49,12 +49,12 @@ function UnconfirmedPreview({ intent }: { intent: PendingIntent }) {
 
 /**
  * A send whose outcome is unknown may already be running. Checking status is
- * read-only, and dismissal needs an explicit duplicate-work acknowledgement;
- * neither resends nor cancels anything.
+ * read-only, and discarding the message needs an explicit duplicate-work
+ * acknowledgement; neither resends nor cancels anything.
  *
  * The acknowledgement replaces the actions inside the same card, so it never
  * pushes the composer away. Its safe choice takes the opener's place under the
- * finger, so a repeated tap keeps the warning instead of dismissing it.
+ * finger, so a repeated tap keeps the message instead of discarding it.
  */
 export function UnconfirmedSendNotice({
   ownerId,
@@ -103,8 +103,8 @@ export function UnconfirmedSendNotice({
       if (mounted.current) setChecking(false);
     });
   };
-  const dismiss = () => {
-    store.runEngine.dismissUnconfirmed(ownerId);
+  const discard = () => {
+    store.discardUnconfirmedSend(ownerId);
     if (!touchOnly()) document.getElementById('promptInput')?.focus();
   };
   return (
@@ -121,7 +121,7 @@ export function UnconfirmedSendNotice({
           ))}
           {confirming ? (
             <p id={copyId} class="unconfirmed-send-copy">
-              This message may still be running; dismissing does not cancel it. Sending it again
+              This message may still be running; discarding does not cancel it. Sending it again
               could duplicate the work.
             </p>
           ) : (
@@ -135,7 +135,7 @@ export function UnconfirmedSendNotice({
         <div
           class="unconfirmed-send-actions"
           role="group"
-          aria-label="Confirm warning dismissal"
+          aria-label="Confirm discard"
           aria-describedby={copyId}
           onKeyDown={(event) => {
             if (event.key !== 'Escape') return;
@@ -145,11 +145,11 @@ export function UnconfirmedSendNotice({
             setConfirming(false);
           }}
         >
-          <button type="button" class="btn unconfirmed-send-danger" onClick={dismiss}>
-            Dismiss anyway
+          <button type="button" class="btn unconfirmed-send-danger" onClick={discard}>
+            Discard anyway
           </button>
           <button ref={keep} type="button" class="btn" onClick={() => setConfirming(false)}>
-            Keep warning
+            Keep message
           </button>
         </div>
       ) : (
@@ -163,7 +163,7 @@ export function UnconfirmedSendNotice({
             Check status
           </button>
           <button ref={opener} type="button" class="btn" onClick={() => setConfirming(true)}>
-            Dismiss warning
+            Discard message
           </button>
         </div>
       )}

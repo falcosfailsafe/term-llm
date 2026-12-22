@@ -23,6 +23,7 @@ import { errorMessage } from '../domain/text';
 import { mergeDurableProjection, sanitizeContextUsage } from '../domain/transcript';
 import type { ActiveRun, Attachment, Message, Session } from '../domain/types';
 import {
+  pendingIntentKey,
   persistPendingIntent,
   readPendingIntents,
   removeSessionPendingIntents,
@@ -221,22 +222,17 @@ export class RunEngine {
     });
     this.visibleMessages = computed(() => {
       const intents = activeIntents.value;
-      const unconfirmed = new Set(
-        intents
-          .filter((intent) => intent.state === 'unconfirmed' && intent.kind !== 'steering')
-          .map((intent) => intent.clientMessageId),
+      // Another tab can settle or discard a send this tab still holds a row for.
+      // A committed one returns with the server transcript.
+      const messages = mergeDurableProjection(
+        durableMessages.value,
+        projectedMessages.value,
+      ).filter(
+        (message) =>
+          message.interruptState !== 'unconfirmed_send' ||
+          intents.some((intent) => intent.clientMessageId === message.clientMessageId),
       );
-      const messages = mergeDurableProjection(durableMessages.value, projectedMessages.value);
-      const clientIDs = new Set<string>();
-      for (const [index, message] of messages.entries()) {
-        if (message.clientMessageId) clientIDs.add(message.clientMessageId);
-        // A retained optimistic row can outlive its local warning state.
-        if (
-          message.interruptState === 'unconfirmed_send' &&
-          !unconfirmed.has(message.clientMessageId || '')
-        )
-          messages[index] = { ...message, interruptState: undefined };
-      }
+      const clientIDs = new Set(messages.map((message) => message.clientMessageId));
       const pending = intents
         .filter((intent) => !intent.kind && !clientIDs.has(intent.clientMessageId))
         .map((intent) => ({
@@ -1223,11 +1219,8 @@ export class RunEngine {
       );
       if (response.status === 409 && error.type === 'client_message_already_committed') {
         if (!this.supervisors.owns(streamOwner)) return;
-        const runs = { ...this.runs.peek() };
-        if (runs[sessionId]?.run.responseId === streamOwner.responseId) {
-          delete runs[sessionId];
-          this.runs.value = runs;
-        }
+        if (this.runs.peek()[sessionId]?.run.responseId === streamOwner.responseId)
+          this.dropRun(sessionId);
         if (this.admissionStop(streamOwner))
           this.pauseStoppedAdmission(streamOwner, clientMessageId);
         this.retireIntent(sessionId, clientMessageId);
@@ -1352,19 +1345,23 @@ export class RunEngine {
     this.supervisors.retire(owner);
   }
 
-  /** User-acknowledged uncertainty, not rejection or server cancellation. */
+  /**
+   * Removes uncertain sends the user gave up on. This is not server cancellation:
+   * one that was accepted after all still arrives with the server transcript.
+   */
   dismissUnconfirmed(sessionId: string): void {
     const stop = this.stops.peek()[sessionId];
     if (stop?.phase === 'unconfirmed' && stop.clientMessageId) this.setStop(sessionId);
     for (const intent of this.pendingIntents.peek()[sessionId] || [])
       if (intent.state === 'unconfirmed' && intent.kind !== 'steering')
-        this.trackIntent(sessionId, { ...intent, state: 'dismissed-unconfirmed' });
-    const projection = this.runs.peek()[sessionId];
-    if (projection?.run.status === 'unconfirmed') {
-      const runs = { ...this.runs.peek() };
-      delete runs[sessionId];
-      this.runs.value = runs;
-    }
+        this.rollbackOptimisticIntent(sessionId, intent.clientMessageId);
+    if (this.runs.peek()[sessionId]?.run.status === 'unconfirmed') this.dropRun(sessionId);
+  }
+
+  private dropRun(sessionId: string): void {
+    const runs = { ...this.runs.peek() };
+    delete runs[sessionId];
+    this.runs.value = runs;
   }
 
   rekeySession(
@@ -2618,21 +2615,14 @@ export class RunEngine {
     if (!clientMessageId) {
       // An unrelated response's terminal event is not proof about an uncertain send.
       for (const intent of this.pendingIntents.peek()[sessionId] || [])
-        if (
-          intent.kind !== 'steering' &&
-          !['checking', 'unconfirmed', 'dismissed-unconfirmed'].includes(intent.state || '')
-        )
+        if (intent.kind !== 'steering' && !['checking', 'unconfirmed'].includes(intent.state || ''))
           this.retireIntent(sessionId, intent.clientMessageId);
       return;
     }
     const retiring = this.pendingIntents
       .peek()
       [sessionId]?.find((intent) => intent.clientMessageId === clientMessageId);
-    if (
-      retiring &&
-      retiring.kind !== 'steering' &&
-      ['unconfirmed', 'dismissed-unconfirmed'].includes(retiring.state || '')
-    ) {
+    if (retiring && retiring.kind !== 'steering' && retiring.state === 'unconfirmed') {
       const projection = this.runs.peek()[sessionId];
       if (
         projection?.run.status === 'unconfirmed' &&
@@ -2642,11 +2632,8 @@ export class RunEngine {
             (intent) =>
               intent.clientMessageId !== clientMessageId && intent.state === 'unconfirmed',
           )
-      ) {
-        const runs = { ...this.runs.peek() };
-        delete runs[sessionId];
-        this.runs.value = runs;
-      }
+      )
+        this.dropRun(sessionId);
       this.sessionStore.update(sessionId, (session) => ({
         ...session,
         messages: session.messages.map((message) =>
@@ -2666,7 +2653,7 @@ export class RunEngine {
     if (!registry[sessionId]?.length) delete registry[sessionId];
     this.pendingIntents.value = registry;
     this.services.storage.removeItem(
-      `${this.services.keys.pendingIntents}:${encodeURIComponent(sessionId)}:${encodeURIComponent(clientMessageId)}`,
+      pendingIntentKey(this.services.keys.pendingIntents, sessionId, clientMessageId),
     );
   }
 

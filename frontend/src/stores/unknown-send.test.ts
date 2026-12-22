@@ -59,15 +59,114 @@ describe('bounded unknown send admission', () => {
       expect(store.endpoints.createResponse).toHaveBeenCalledTimes(3);
       store.runEngine.dismissUnconfirmed('s1');
       expect(store.sendBlocked.value).toBe(false);
-      expect(store.pendingIntents.value.s1[0].state).toBe('dismissed-unconfirmed');
-      expect(store.visibleMessages.value[0]).toMatchObject({ content: 'Only send this once' });
-      expect(store.visibleMessages.value[0].interruptState).toBeUndefined();
+      expect(store.pendingIntents.value).toEqual({});
+      expect(readPendingIntents(localStorage, store.keys.pendingIntents)).toEqual({});
+      expect(store.visibleMessages.value).toEqual([]);
+      expect(store.sessions.value[0].messages).toEqual([]);
+      expect(store.runs.value).toEqual({});
       expect(store.prompt.value).toBe('');
       expect(store.endpoints.cancelResponse).not.toHaveBeenCalled();
     } finally {
       store.dispose();
     }
   });
+
+  it('drops sends an earlier version kept after they were dismissed', () => {
+    const seed = chat();
+    const intent = (id: string, state: string) =>
+      persistPendingIntent(localStorage, seed.keys.pendingIntents, 's1', {
+        id: `pending-${id}`,
+        clientMessageId: id,
+        content: id,
+        created: 1,
+        state,
+      });
+    intent('phantom', 'dismissed-unconfirmed');
+    intent('undecided', 'unconfirmed');
+    seed.dispose();
+    const restored = chat();
+    try {
+      expect(restored.visibleMessages.value.map((message) => message.content)).toEqual([
+        'undecided',
+      ]);
+      expect(Object.keys(localStorage).filter((key) => key.includes('phantom'))).toEqual([]);
+    } finally {
+      restored.dispose();
+    }
+  });
+
+  it('drops the row when another tab discards the send', async () => {
+    const store = chat(false);
+    store.endpoints.createResponse = vi.fn().mockRejectedValue(new TypeError('network'));
+    try {
+      await store.send();
+      expect(store.visibleMessages.value).toHaveLength(1);
+      store.pendingIntents.value = {};
+      expect(store.visibleMessages.value).toEqual([]);
+    } finally {
+      store.dispose();
+    }
+  });
+
+  it('shows a discarded send again when the server turns out to have accepted it', async () => {
+    const store = chat(false);
+    store.endpoints.createResponse = vi.fn().mockRejectedValue(new TypeError('network'));
+    try {
+      await store.send();
+      const clientMessageId = store.pendingIntents.value.s1[0].clientMessageId;
+      store.discardUnconfirmedSend('s1');
+      expect(store.visibleMessages.value).toEqual([]);
+      store.endpoints.selectedSession = vi.fn(async () => ({
+        selected_session: { id: 's1', transcript_rev: 9 },
+        selected_transcript: {
+          bodies: {
+            rev: 9,
+            messages: [
+              {
+                id: 'committed',
+                role: 'user',
+                client_message_id: clientMessageId,
+                parts: [{ type: 'text', text: 'Only send this once' }],
+              },
+            ],
+          },
+        },
+      }));
+      store.endpoints.sessionState = vi.fn(async () => ({}));
+      await store.loadSession('s1');
+      await vi.waitFor(() =>
+        expect(store.visibleMessages.value).toEqual([
+          expect.objectContaining({ clientMessageId, content: 'Only send this once' }),
+        ]),
+      );
+    } finally {
+      store.dispose();
+    }
+  });
+
+  it.each(['', 'Something newer'])(
+    'discards the local conversation a lost new chat created unless it holds text (%j)',
+    async (typed) => {
+      const store = new AppStore(testConfig);
+      store.newChat(true);
+      store.prompt.value = 'Lost new chat';
+      store.endpoints.createResponse = vi.fn().mockRejectedValue(new TypeError('network'));
+      try {
+        await store.send();
+        const owner = store.activeSessionId.value;
+        expect(owner).toMatch(/^draft_/);
+        store.prompt.value = typed;
+        store.discardUnconfirmedSend(owner);
+        expect(store.pendingIntents.value).toEqual({});
+        expect(store.visibleMessages.value).toEqual([]);
+        expect(store.prompt.value).toBe(typed);
+        expect(store.sessions.value.map((session) => session.id)).toEqual(typed ? [owner] : []);
+        expect(store.draftActive.value).toBe(!typed);
+      } finally {
+        store.dispose();
+      }
+    },
+  );
 
   it.each([false, true])(
     'does not clear or submit when initial pending persistence fails (new chat=%s)',

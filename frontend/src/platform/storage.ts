@@ -354,11 +354,17 @@ export function pendingIntentKey(base: string, sessionId: string, clientMessageI
 
 export function readPendingIntents(storage: Storage, base: string): PendingIntentRegistry {
   const registry = readJSON<PendingIntentRegistry>(storage, base, {});
+  const dismissed: string[] = [];
   for (let index = 0; index < storage.length; index += 1) {
     const key = storage.key(index) || '';
     if (!key.startsWith(`${base}:`)) continue;
     const intent = readJSON<PendingIntent | null>(storage, key, null);
     if (!intent?.clientMessageId) continue;
+    // Earlier versions kept dismissed sends, which stayed in the chat for good.
+    if (intent.state === 'dismissed-unconfirmed') {
+      dismissed.push(key);
+      continue;
+    }
     const encodedSession = key.slice(base.length + 1).split(':')[0] || '';
     let sessionId: string;
     try {
@@ -373,6 +379,7 @@ export function readPendingIntents(storage: Storage, base: string): PendingInten
       intent,
     ];
   }
+  for (const key of dismissed) storage.removeItem(key);
   for (const intents of Object.values(registry))
     intents.sort((left, right) => left.created - right.created);
   return registry;

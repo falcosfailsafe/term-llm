@@ -20,6 +20,7 @@ import { validateAttachmentFile } from '../domain/attachments';
 import { overlayManager } from '../platform/overlay-manager';
 import { DeferredVoiceOperation } from '../platform/deferred-voice';
 import type { VoiceSnapshot } from '../platform/voice';
+import type { PendingIntent } from '../platform/storage';
 import type { LiveStore } from '../stores/live-store';
 import { Icon, type IconName } from './Icon';
 import { useMenuKeyboard } from './Menu';
@@ -298,15 +299,31 @@ export const DraftAttachments = lazyComponent<{ prompt: RefObject<HTMLTextAreaEl
       }),
 );
 
-// Recovery UI is only needed after an ambiguous send, not to open a chat.
-export const UnconfirmedSendNotice = lazyComponent(() =>
+// Recovery UI is only needed after an ambiguous send, not to open a chat. The
+// server that lost the send usually cannot serve this chunk either, so the
+// message stays discardable without it.
+export const UnconfirmedSendNotice = lazyComponent<{
+  ownerId: string;
+  intents?: PendingIntent[];
+}>(() =>
   import('./UnconfirmedSends')
     .then((module) => module.UnconfirmedSendNotice)
-    .catch(() => () => (
-      <div class="unconfirmed-send" role="status">
-        Could not load send status controls. Reload the page to check or dismiss the warning.
-      </div>
-    )),
+    .catch(() => {
+      return function UnavailableSendStatus({ ownerId, intents }) {
+        const store = useStore();
+        return (
+          <div class="unconfirmed-send">
+            <span role="status">
+              Delivery unconfirmed. It may still be running.
+              {intents?.map((intent) => ` ${intent.content}`)}
+            </span>
+            <button type="button" class="btn" onClick={() => store.discardUnconfirmedSend(ownerId)}>
+              Discard message
+            </button>
+          </div>
+        );
+      };
+    }),
 );
 
 /**

@@ -1243,6 +1243,19 @@ export class AppStore {
     await this.authoritativeRecovery('focus');
   }
 
+  /** Discards unconfirmed sends, and the local conversation they would have started. */
+  discardUnconfirmedSend(ownerId: string): void {
+    this.runEngine.dismissUnconfirmed(ownerId);
+    const session = this.sessionStore.find(ownerId);
+    if (!ownerId.startsWith('draft_') || !session || session.messages.length) return;
+    if (this.activeSessionId.peek() === ownerId) {
+      // Text already written here still needs its conversation.
+      if (this.prompt.peek() || this.attachments.peek().length) return;
+      this.newChat(true);
+    }
+    this.sessionStore.forget(ownerId);
+  }
+
   private authoritativeRecovery(reason: string): Promise<void> {
     if (this.recoveryPromise) return this.recoveryPromise;
     const request = this.reconcile(reason, { authoritative: true });
