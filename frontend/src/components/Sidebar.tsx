@@ -1231,19 +1231,22 @@ export function Sidebar() {
   const results = store.searchResults.value;
   const onHubNavigate = useHubNavigation();
   const brand = store.config.title.trim() || displayName(store.config.agentName);
-  const brandText = <span id="sidebarBrandText">{brand}</span>;
+  // A narrow sidebar truncates the name; the tooltip keeps it readable.
+  const brandText = (
+    <span id="sidebarBrandText" title={brand}>
+      {brand}
+    </span>
+  );
   const hubLink = store.config.hub?.url ? (
     <a
-      class={mobile ? 'icon-btn' : 'brand hub-brand-link'}
+      class={mobile ? 'icon-btn' : 'hub-crumb-link'}
       id="backToHubLink"
-      aria-describedby={mobile ? undefined : 'sidebarBrandText'}
       href={store.config.hub.url}
       aria-label="Back to Hub"
       title="Back to Hub"
       onClick={onHubNavigate}
     >
-      <Icon name="hub" />
-      {!mobile && brandText}
+      {mobile ? <Icon name="hub" /> : 'Hub'}
     </a>
   ) : null;
   const sidebarView = projectsEnabled ? store.sidebarView.value : 'recent';
@@ -1354,7 +1357,17 @@ export function Sidebar() {
                 <Icon name="panel" />
               </button>
             )}
-            {!mobile && hubLink ? hubLink : <div class="brand">{brandText}</div>}
+            {!mobile && hubLink ? (
+              <div class="brand hub-breadcrumb">
+                {hubLink}
+                <span class="hub-crumb-separator" aria-hidden="true">
+                  /
+                </span>
+                {brandText}
+              </div>
+            ) : (
+              <div class="brand">{brandText}</div>
+            )}
             <div class="sidebar-header-actions">
               <button
                 class="icon-btn"

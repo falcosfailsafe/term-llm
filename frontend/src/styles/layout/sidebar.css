@@ -96,23 +96,34 @@
   white-space: nowrap;
 }
 
-.hub-brand-link {
+.hub-breadcrumb {
+  gap: 0;
+}
+
+/* The link and separator keep their width; only the name truncates. */
+.hub-crumb-link {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
   min-height: 34px;
-  gap: 5px;
-  padding-inline: 0.55rem;
+  padding-inline: 0.45rem;
   border-radius: var(--radius-md);
-  color: var(--text);
+  color: var(--text-muted);
+  font-weight: 500;
   text-decoration: none;
 }
 
-.hub-brand-link > svg {
-  width: 13px;
-  height: 13px;
-  flex-shrink: 0;
+.hub-crumb-link:hover {
+  background: var(--surface-2);
+  color: var(--text);
 }
 
-.hub-brand-link:hover {
-  background: var(--surface-2);
+.brand > .hub-crumb-separator {
+  flex: none;
+  padding-right: 0.45rem;
+  color: var(--text-muted);
+  font-weight: 400;
+  opacity: 0.6;
 }
 
 .icon-btn {
@@ -141,7 +152,7 @@
   width: auto;
 }
 
-.hub-brand-link:focus-visible,
+.hub-crumb-link:focus-visible,
 .icon-btn:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;

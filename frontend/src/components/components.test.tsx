@@ -7133,7 +7133,7 @@ describe('Preact-owned chat surfaces', () => {
     }
   });
 
-  it('links the desktop sidebar title to Hub even when Agents is collapsed', async () => {
+  it('shows a Hub breadcrumb in the desktop sidebar even when Agents is collapsed', async () => {
     const store = new AppStore({
       ...config,
       hub: { url: '/hub/', nodeId: 'Dev', nodeBasePath: '/ui' },
@@ -7173,8 +7173,11 @@ describe('Preact-owned chat surfaces', () => {
     const agentsNav = screen.getByRole('navigation', { name: 'Agents' });
     const backToHub = screen.getByRole('link', { name: 'Back to Hub' });
     expect(agentsToggle).toHaveAttribute('aria-expanded', 'true');
-    expect(backToHub).toContainElement(container.querySelector('#sidebarBrandText'));
-    expect(backToHub).toContainElement(container.querySelector('[data-icon="hub"]'));
+    const name = container.querySelector('#sidebarBrandText')!;
+    expect(backToHub).toHaveTextContent(/^Hub$/);
+    expect(backToHub).not.toContainElement(name as HTMLElement);
+    expect(container.querySelector('.hub-breadcrumb')).toHaveTextContent(`Hub/${name.textContent}`);
+    expect(name).toHaveAttribute('title', name.textContent!);
     expect(backToHub).toHaveAttribute('href', '/hub/');
     expect(backToHub).toHaveAttribute('title', 'Back to Hub');
     expect(agentsNav).toContainElement(container.querySelector('.hub-agent-link'));
