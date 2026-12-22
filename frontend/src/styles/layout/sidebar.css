@@ -90,6 +90,31 @@
   min-width: 0;
 }
 
+.brand > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hub-brand-link {
+  min-height: 34px;
+  gap: 5px;
+  padding-inline: 0.55rem;
+  border-radius: var(--radius-md);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.hub-brand-link > svg {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+
+.hub-brand-link:hover {
+  background: var(--surface-2);
+}
+
 .icon-btn {
   border: 1px solid var(--border);
   background: var(--surface-2);
@@ -116,6 +141,7 @@
   width: auto;
 }
 
+.hub-brand-link:focus-visible,
 .icon-btn:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -148,8 +174,7 @@
 }
 
 .new-chat-btn,
-.widgets-sidebar-btn,
-.back-to-hub-link {
+.widgets-sidebar-btn {
   width: calc(100% - 0.5rem);
   margin-inline: 0.25rem;
   border-radius: var(--radius-lg);
@@ -179,21 +204,12 @@
 }
 
 .new-chat-btn:hover,
-.widgets-sidebar-btn:hover,
-.back-to-hub-link:hover {
+.widgets-sidebar-btn:hover {
   background: var(--surface-2);
   border-color: var(--border);
 }
 
 .widgets-sidebar-btn.hidden {
-  display: none;
-}
-
-.back-to-hub-link {
-  text-decoration: none;
-}
-
-.back-to-hub-link.hidden {
   display: none;
 }
 

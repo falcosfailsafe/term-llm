@@ -46,6 +46,7 @@ export type IconName =
   | 'fork'
   | 'globe'
   | 'house'
+  | 'hub'
   | 'image'
   | 'info'
   | 'live'
