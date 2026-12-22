@@ -11,6 +11,7 @@ import (
 	appserve "github.com/term-llm/term-llm/internal/app/serve"
 	"github.com/term-llm/term-llm/internal/authoridentity"
 	"github.com/term-llm/term-llm/internal/config"
+	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/session"
 	"github.com/term-llm/term-llm/internal/tools"
 )
@@ -92,6 +93,12 @@ chat:
 	}
 	if rt.toolMgr == nil || rt.toolMgr.BaseDir() != workspace || rt.model.CurrentAgentMentionEngine() == nil {
 		t.Fatalf("runtime lost workspace or live engine: manager=%v base=%q want=%q engine=%v", rt.toolMgr != nil, rt.toolMgr.BaseDir(), workspace, rt.model.CurrentAgentMentionEngine() != nil)
+	}
+	// After a restart, the next process must know what this one sent.
+	rt.model.CurrentAgentMentionEngine().SessionRecords().Save(sess.ID, "probe", "kept")
+	var kept string
+	if !(core.SessionRecords{Store: session.EngineRecords(rt.store)}).Load(sess.ID, "probe", &kept) || kept != "kept" {
+		t.Fatalf("session storage has %q, want what the chat's engine saved", kept)
 	}
 	rt.cleanupResources()
 	rt.cleanupResources() // Ownership handoffs can converge; cleanup remains once-guarded.
