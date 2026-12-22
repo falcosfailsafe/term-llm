@@ -339,7 +339,9 @@ func TestProductionBundleSizeBudgets(t *testing.T) {
 		// Inline .file-link chip styles in transcript.css measure 121.66/25.06 kB;
 		// the preview modal sheet stays lazy above.
 		// Sticky .transcript-jump-banner positioning adds ~100 raw bytes: 122.10/25.13 kB.
-		"dist/app.css": {raw: 122_250, gzip: 25_200},
+		// The sidebar's Hub breadcrumb link takes it from 122.08/25.18 to
+		// 122.44/25.25 kB. Leave room for a few more small rules.
+		"dist/app.css": {raw: 123_000, gzip: 25_400},
 		// Measured after the completed standalone port: 67.7/21.5 KiB JS and
 		// 16.7/4.1 KiB CSS. These limits retain modest growth headroom without
 		// allowing chat-only rendering dependencies into the Hub graph. The
