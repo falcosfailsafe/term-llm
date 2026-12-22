@@ -46,3 +46,131 @@ export interface MoneyTimeline {
   /** Totals for the equal-length window before `start`; absent without covering history. */
   previous?: TimelineSeries;
 }
+
+export type TimelineGrain = NonNullable<MoneyTimeline['grain']>;
+
+/** One bucket of a timeline, identified by the times the server reported for it. */
+export interface IntervalQuery {
+  start: string;
+  end: string;
+  grain: TimelineGrain;
+  currency: string;
+  scope?: TimelineScope;
+}
+
+/** What tokens of one kind cost, at a frozen price in micros per million. */
+export interface IntervalSpend {
+  tokens: number;
+  micros: number;
+  /** The listed price when `tokens` is zero; absent when unknown or mixed. */
+  rate?: number;
+  mixed_rates?: boolean;
+}
+export interface IntervalParts {
+  input: IntervalSpend;
+  output: IntervalSpend;
+  /** Part of `output`. */
+  thinking: IntervalSpend;
+  cache_read: IntervalSpend;
+  cache_write_5m: IntervalSpend;
+  cache_write_1h: IntervalSpend;
+  /** Cache writes whose lifetime was not reported. */
+  cache_write: IntervalSpend;
+  /** Part of the cache writes: context that the cache had already held. */
+  rewritten: IntervalSpend;
+  /** Charged or priced per request rather than per token. */
+  whole_micros: number;
+}
+export interface IntervalSummary {
+  completions: number;
+  micros: number;
+  unpriced: number;
+  /** Priced, but not in the requested currency. */
+  other_currency: number;
+  parts: IntervalParts;
+}
+export interface RewriteBand {
+  count: number;
+  tokens: number;
+  /** Cost of writing the tokens again, beyond what reading them would have cost. */
+  added_micros: number;
+  /** Rewrites that came within the lifetime of the lost cache. */
+  unexpired: number;
+}
+export interface IntervalBin {
+  index: number;
+  completions: number;
+  input: number;
+  output: number;
+  cache_read: number;
+  new_context: number;
+  rewritten: number;
+  whole: number;
+}
+/** One model as served and billed by one provider. */
+export interface IntervalLine extends IntervalSummary {
+  provider: string;
+  model: string;
+  billing: string;
+  reports_writes: boolean;
+  /** Completions tied to a conversation. */
+  traced: number;
+  conversations: number;
+  called_tools: number;
+  finished: number;
+  /** By time since the conversation last used its cache. */
+  rewrites: Record<'under_5m' | 'under_1h' | 'over_1h', RewriteBand>;
+  bins: IntervalBin[];
+  median_context: number;
+  median_first_byte_ms?: number;
+  median_tokens_per_second?: number;
+}
+export interface IntervalCompletion {
+  /** Unix milliseconds. */
+  at: number;
+  /** What it mostly paid for. */
+  did: 'rewrite' | 'start' | 'write' | 'read' | 'output' | 'input' | 'whole' | 'nothing';
+  micros?: number;
+  input: number;
+  cache_read: number;
+  cache_write: number;
+  rewritten?: number;
+  output: number;
+  duration_ms: number;
+  /** Time since the conversation last used its cache. */
+  idle_ms?: number;
+}
+export interface ConversationSummary {
+  completions: number;
+  rewrites: number;
+  unpriced: number;
+  micros: number;
+}
+/** Inferred from how completions reused each other's cache. */
+export interface IntervalConversation extends ConversationSummary {
+  /** Index into `lines`. */
+  line: number;
+  /** Began before the interval. */
+  resumed: boolean;
+  bars: IntervalCompletion[];
+}
+export interface TimelineInterval {
+  currency: string;
+  step_ms: number;
+  total: IntervalSummary;
+  lines: IntervalLine[];
+  conversations: IntervalConversation[];
+  /** Conversations too small to list. */
+  more_conversations?: ConversationSummary & { conversations: number };
+  heaviest: (IntervalCompletion & {
+    line: number;
+    /** Position in `conversations`, from 1. */
+    conversation?: number;
+  })[];
+  /** Completions whose request record is no longer kept. */
+  undetailed: number;
+  /** Completions that ended before reporting full usage. */
+  unfinished: number;
+  /** Requests that reported no usage. */
+  other_requests: { provider: string; requests: number }[];
+}

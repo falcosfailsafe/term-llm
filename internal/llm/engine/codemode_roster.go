@@ -26,6 +26,14 @@ func (e *Engine) SetCodeModeCellIDReserver(reserve core.CodeModeCellIDReserver) 
 	e.codeModeSessions.idReserver = reserve
 }
 
+// SetSessionRecords installs the host's storage for what a later engine must know.
+func (e *Engine) SetSessionRecords(store core.SessionRecordStore) {
+	e.sentTurnContext.Records.Store = store
+}
+
+// SessionRecords returns that storage for others that keep state per session.
+func (e *Engine) SessionRecords() core.SessionRecords { return e.sentTurnContext.Records }
+
 func (s *codeModeSessions) mintCellID(ctx context.Context, sessionID string) (string, error) {
 	s.engine.codeModeMu.Lock()
 	reserve := s.idReserver
@@ -198,9 +206,4 @@ func (a *codeModeAsyncCell) dropRetainedLocked() {
 	}
 	a.parts = nil
 	a.pendingBytes = 0
-}
-
-// codeModeTurnContext is process-local, separate from the durable transcript.
-func (e *Engine) codeModeTurnContext(id string) []core.Message {
-	return core.CodeModeRosterMessage(e.CodeModeCells(id))
 }

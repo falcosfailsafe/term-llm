@@ -299,6 +299,9 @@ type Request struct {
 	// client-executed discovery control tool. Deferred schemas remain in neutral
 	// discovery output parts, never in the ordinary top-level Tools slice.
 	NativeToolDiscovery *NativeToolDiscoveryRequest
+	// ToolDiscoveryNotice tells the model which deferred tools it can search for.
+	// The planner sets it for every provider turn and the engine places it.
+	ToolDiscoveryNotice string `json:"-"`
 	ParallelToolCalls   bool
 	// AllowedToolsPresent applies an internal, request-scoped execution filter.
 	// It is consumed by runtimes before calling Engine.Stream and is not provider metadata.

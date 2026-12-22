@@ -111,6 +111,20 @@ func AccumulateRecord(a *Aggregate, rec MoneyRecord, currencies map[string]bool)
 	a.tokenCount++
 }
 
+func validPaidAmount(m pricing.Money) bool {
+	return m.Billing == "pay_as_you_go" && m.Amount != nil && *m.Amount >= 0 && *m.Amount <= maxMoneyMicros &&
+		pricing.ValidMoneyMetadata(m.Currency, m.Source, m.AsOf) &&
+		(m.Kind == "charged" || m.Kind == "estimated" || m.Kind == "estimated_floor")
+}
+
+// validPlanEstimate mirrors addAPIEquivalent's frozen evidence checks: no
+// repricing, and a partial estimate must establish a positive lower bound.
+func validPlanEstimate(e *pricing.APIEquivalent) bool {
+	return e != nil && (e.Kind == "estimated" || e.Kind == "estimated_floor") && e.Amount != nil &&
+		*e.Amount >= 0 && *e.Amount <= maxMoneyMicros && pricing.ValidMoneyMetadata(e.Currency, e.Source, e.AsOf) &&
+		(e.Kind != "estimated_floor" || *e.Amount != 0)
+}
+
 func accumulateTimelineCost(a *Aggregate, m pricing.Money, currencies map[string]bool) {
 	if m.Billing == "plan" {
 		a.Plan++
@@ -121,7 +135,7 @@ func accumulateTimelineCost(a *Aggregate, m pricing.Money, currencies map[string
 		}
 		return
 	}
-	if m.Billing == "pay_as_you_go" && m.Amount != nil && *m.Amount >= 0 && *m.Amount <= maxMoneyMicros && pricing.ValidMoneyMetadata(m.Currency, m.Source, m.AsOf) && (m.Kind == "charged" || m.Kind == "estimated" || m.Kind == "estimated_floor") {
+	if validPaidAmount(m) {
 		if *m.Amount > maxMoneyMicros-a.Cost[m.Currency] {
 			a.UnknownCost++
 			a.Estimated[m.Currency] = true
@@ -146,11 +160,7 @@ func accumulateTimelineCost(a *Aggregate, m pricing.Money, currencies map[string
 }
 
 func accumulateTimelinePlanCost(a *Aggregate, e *pricing.APIEquivalent, currencies map[string]bool) {
-	// Mirror addAPIEquivalent's frozen evidence checks: no repricing,
-	// and a partial estimate must establish a positive lower bound.
-	if e == nil || (e.Kind != "estimated" && e.Kind != "estimated_floor") || e.Amount == nil ||
-		*e.Amount < 0 || *e.Amount > maxMoneyMicros || !pricing.ValidMoneyMetadata(e.Currency, e.Source, e.AsOf) ||
-		(e.Kind == "estimated_floor" && *e.Amount == 0) {
+	if !validPlanEstimate(e) {
 		a.UnknownCost++
 		return
 	}

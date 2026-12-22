@@ -125,7 +125,7 @@ func (e *Engine) Stream(ctx context.Context, req core.Request) (_ core.Stream, s
 	}
 
 	if req.DebugRaw {
-		debugReq := e.prepareProviderRequest(stripRecallTools(req))
+		debugReq := e.prepareProviderRequestWithContext(stripRecallTools(req), false, true)
 		env.debugRawRequest(req.DebugRaw, e.provider.Name(), e.provider.Credential(), debugReq, "Request")
 	}
 
@@ -151,7 +151,7 @@ func (e *Engine) Stream(ctx context.Context, req core.Request) (_ core.Stream, s
 	ctx = core.ContextWithToolRunID(ctx, runID)
 	req = stripRecallTools(req)
 	if e.debugLogger != nil {
-		debugReq := e.prepareProviderRequest(req)
+		debugReq := e.prepareProviderRequestWithContext(req, false, true)
 		e.debugLogger.LogRequest(e.provider.Name(), req.Model, debugReq)
 	}
 	stream := newSessionWorkStream(ctx, done, func(ctx context.Context, send corestream.Sender) error {

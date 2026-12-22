@@ -168,6 +168,8 @@ type Engine struct {
 	systemPrompt          string            // Captured for re-injection after compaction
 	contextNoticeEmitted  atomic.Bool       // one-shot flag: WARNING emitted once per session
 
+	sentTurnContext core.SentTurnContext
+
 	// Steering support: users can send messages while the agent is streaming.
 	// Messages are injected FIFO after the current turn's tool results, before
 	// the next LLM turn. While entries remain in this queue they are cancellable;
@@ -669,6 +671,7 @@ func (e *Engine) resetConversationState() {
 	e.pendingServiceTier = nil
 	e.contextNoticeEmitted.Store(false)
 	e.callbackMu.Unlock()
+	e.sentTurnContext.Reset()
 
 	e.pendingToolsMu.Lock()
 	e.pendingToolSpecs = make(map[string]map[string]core.ToolSpec)

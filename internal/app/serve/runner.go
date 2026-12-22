@@ -376,6 +376,7 @@ func (r *cmdRunner) prepare(ctx context.Context, req runpkg.Request, sink runpkg
 			return nil, err
 		}
 		engine.SetCodeModeCellIDReserver(session.CodeCellIDReserver(store))
+		engine.SetSessionRecords(session.EngineRecords(store))
 		if toolMgr != nil {
 			state := func() (modelpolicy.Policy, runpkg.ParentModel) {
 				return policy, runpkg.ParentModel{Provider: selected.Provider, Model: selected.Model}

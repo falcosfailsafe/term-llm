@@ -133,6 +133,9 @@ func (t *SearchTool) Execute(ctx context.Context, args json.RawMessage) (core.To
 	if err != nil {
 		return core.ToolOutput{}, err
 	}
+	if len(loaded) > 0 {
+		t.planner.saveLoadedTools(runID)
+	}
 	if len(loaded) == 0 && len(already) == 0 {
 		return core.TextOutput(fmt.Sprintf("No available tools matched %q. Try a broader capability description or a server/tool name.", label)), nil
 	}

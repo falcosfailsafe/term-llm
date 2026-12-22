@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -457,7 +458,7 @@ func TestSampleDeferredToolNamesUsesBoundedDeterministicSpread(t *testing.T) {
 	}
 }
 
-func TestDeferredSurfaceAddsDeveloperToolSearchInstructionOnce(t *testing.T) {
+func TestDeferredToolNoticeDescribesServers(t *testing.T) {
 	t.Parallel()
 	manager := startDiscoveryTestManager(t)
 	provider := mockprovider.NewMockProvider("deferred-instruction")
@@ -474,32 +475,13 @@ func TestDeferredSurfaceAddsDeveloperToolSearchInstructionOnce(t *testing.T) {
 	if _, err := planner.PrepareTurn(context.Background(), provider, &req, "instruction-run", 0, 4); err != nil {
 		t.Fatal(err)
 	}
-
-	count := 0
-	developerBeforeUser := false
-	for i, message := range req.Messages {
-		text := core.MessageText(message)
-		if strings.Contains(text, deferredToolSearchInstructionMarker) {
-			count++
-			if message.Role != core.RoleDeveloper {
-				t.Fatalf("tool-search instruction role = %q, want developer", message.Role)
-			}
-			if !strings.Contains(text, "MUST call tool_search") || !strings.Contains(text, "before saying the capability is unavailable") {
-				t.Fatalf("tool-search instruction is too weak: %q", text)
-			}
-			for _, want := range []string{"User loaded these MCP servers", "federation: 25 tools", "Tools provided by discovery-test.", "Example tool names:", "realistic_operation_00", "special_action"} {
-				if !strings.Contains(text, want) {
-					t.Fatalf("tool-search instruction missing server context %q: %q", want, text)
-				}
-			}
-			developerBeforeUser = i+1 < len(req.Messages) && req.Messages[i+1].Role == core.RoleUser
+	for _, want := range []string{deferredToolSearchInstructionMarker, "MUST call tool_search", "before saying the capability is unavailable", "User loaded these MCP servers", "federation: 25 tools", "Tools provided by discovery-test.", "Example tool names:", "realistic_operation_00", "special_action"} {
+		if !strings.Contains(req.ToolDiscoveryNotice, want) {
+			t.Fatalf("notice is missing %q: %q", want, req.ToolDiscoveryNotice)
 		}
 	}
-	if count != 1 {
-		t.Fatalf("tool-search developer instruction count = %d, want 1; messages=%#v", count, req.Messages)
-	}
-	if !developerBeforeUser {
-		t.Fatalf("tool-search developer instruction was not inserted before the latest user message: %#v", req.Messages)
+	if len(req.Messages) != 1 {
+		t.Fatalf("planner edited the conversation: %#v", req.Messages)
 	}
 	if specs := eng.ToolDiscoveryActiveSpecs("instruction"); len(specs) != 0 {
 		t.Fatalf("unloaded deferred tools appeared active in inspector surface: %v", toolNames(specs))
@@ -509,25 +491,73 @@ func TestDeferredSurfaceAddsDeveloperToolSearchInstructionOnce(t *testing.T) {
 	updatedSnapshot.Tools = append(append([]internalmcp.CatalogTool(nil), updatedSnapshot.Tools...), internalmcp.CatalogTool{
 		Server: "browser", Name: "browser__open", NamespaceDescription: "Browser automation and page inspection.",
 	})
-	updatedServers := []core.ToolDiscoveryServerDiagnostic{
+	updated := deferredToolSearchDeveloperInstruction(&updatedSnapshot, []core.ToolDiscoveryServerDiagnostic{
 		{Name: "browser", Total: 1, Deferred: 1},
 		{Name: "federation", Total: 25, Deferred: 25},
-	}
-	ensureDeferredToolSearchInstruction(&req, &updatedSnapshot, updatedServers)
-	count = 0
-	for _, message := range req.Messages {
-		text := core.MessageText(message)
-		if strings.Contains(text, deferredToolSearchInstructionMarker) {
-			count++
-			for _, want := range []string{"browser: 1 tool", "Browser automation and page inspection.", "Example tool names: browser__open", "federation: 25 tools"} {
-				if !strings.Contains(text, want) {
-					t.Fatalf("refreshed instruction missing newly loaded MCP context %q: %q", want, text)
-				}
-			}
+		{Name: "pinned", Total: 2, Pinned: 2},
+	})
+	for _, want := range []string{"browser: 1 tool", "Browser automation and page inspection.", "Example tool names: browser__open", "federation: 25 tools"} {
+		if !strings.Contains(updated, want) {
+			t.Fatalf("notice is missing the newly loaded MCP context %q: %q", want, updated)
 		}
 	}
-	if count != 1 {
-		t.Fatalf("refreshed tool-search developer instruction count = %d, want 1", count)
+	if strings.Contains(updated, "- pinned:") {
+		t.Fatalf("notice offers to search for tools that are always loaded: %q", updated)
+	}
+}
+
+// Loading a tool must not change the messages already sent, and neither must
+// the next user message: providers would process everything after the change
+// again.
+func TestDeferredToolNoticeKeepsSentMessages(t *testing.T) {
+	t.Parallel()
+	args := json.RawMessage(`{"tool_names":["special_action"]}`)
+	call := core.ToolCall{ID: "call", Name: "federation__special_action", Arguments: json.RawMessage(`{"project_id":"P-42"}`)}
+	native := call
+	native.Name, native.Namespace, native.ChildName = "", "federation", "special_action"
+	answer := nativeScriptTurn{events: []core.Event{{Type: core.EventTextDelta, Text: "done"}}}
+	for strategy, turns := range map[Strategy][]nativeScriptTurn{
+		StrategyPortable: {
+			{events: []core.Event{{Type: core.EventToolCall, Tool: &core.ToolCall{ID: "search", Name: ToolSearchName, Arguments: args}}}},
+			{events: []core.Event{{Type: core.EventToolCall, Tool: &call}}}, answer, answer,
+		},
+		StrategyNative: {
+			{events: []core.Event{{Type: core.EventDiscoveryCall, DiscoveryCall: &core.ToolDiscoveryCall{ID: "search", Arguments: args}}}},
+			{events: []core.Event{{Type: core.EventToolCall, Tool: &native}}}, answer, answer,
+		},
+	} {
+		t.Run(string(strategy), func(t *testing.T) {
+			t.Parallel()
+			provider := &nativeScriptProvider{supported: true, turns: turns}
+			eng := engine.NewEngine(provider, nil)
+			if _, err := NewPlanner(config.ToolDiscoveryConfig{Strategy: string(strategy)}, startDiscoveryTestManager(t), eng); err != nil {
+				t.Fatal(err)
+			}
+			var history []core.Message
+			eng.SetTurnCompletedCallback(func(_ context.Context, _ int, messages []core.Message, _ core.TurnMetrics) error {
+				history = append(history, messages...)
+				return nil
+			})
+			for _, prompt := range []string{"first", "second"} {
+				history = append(history, core.UserText(prompt))
+				stream, err := eng.Stream(context.Background(), core.Request{EnableToolDiscovery: true, SessionID: "notice", Messages: append([]core.Message(nil), history...), MaxTurns: 10})
+				if err != nil {
+					t.Fatal(err)
+				}
+				drainStream(t, stream)
+			}
+			if len(provider.requests) != 4 {
+				t.Fatalf("provider requests = %d, want 4", len(provider.requests))
+			}
+			if first := core.MessageText(provider.requests[0].Messages[0]); !strings.Contains(first, "federation: 25 tools") {
+				t.Fatalf("first message = %q, want the servers", first)
+			}
+			for i, request := range provider.requests[1:] {
+				if sent := provider.requests[i].Messages; !reflect.DeepEqual(request.Messages[:len(sent)], sent) {
+					t.Errorf("request %d changed messages already sent:\n before %+v\n after  %+v", i+1, sent, request.Messages)
+				}
+			}
+		})
 	}
 }
 

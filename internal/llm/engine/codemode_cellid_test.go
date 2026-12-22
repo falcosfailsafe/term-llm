@@ -179,7 +179,7 @@ func TestCodeModeCellReceiptsAreSessionScoped(t *testing.T) {
 		if want := core.CallIDFromContext(tc.ctx); summaries[0].SpawnToolCallID != want {
 			t.Fatalf("spawn call = %q, want %q", summaries[0].SpawnToolCallID, want)
 		}
-		roster := e.codeModeTurnContext(core.SessionIDFromContext(tc.ctx))[0].Parts[0].Text
+		roster := core.CodeModeRoster(summaries)
 		if strings.Contains(roster, tc.label) || !strings.Contains(roster, "s3k9x") {
 			t.Fatalf("wrong model-facing roster: %s", roster)
 		}

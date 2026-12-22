@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/term-llm/term-llm/internal/session/compactiondb"
 )
 
 // QueryExecer is the subset of *sql.Conn needed to inspect and copy branch rows
@@ -61,6 +63,21 @@ func InheritProviderState(ctx context.Context, q QueryExecer, sourceID, childID 
 		`, childID, r.key, r.state); err != nil {
 			return fmt.Errorf("copy branch provider state: %w", err)
 		}
+	}
+	return nil
+}
+
+// InheritEngineRecords copies the source's core.SessionRecords: a branch starts
+// with the same messages, so it can repeat the requests the provider cached.
+func InheritEngineRecords(ctx context.Context, q interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, branchID, sourceID string) error {
+	if _, err := q.ExecContext(ctx, `
+		INSERT INTO session_provider_state (session_id, provider_key, state, updated_at)
+		SELECT ?, provider_key, state, CURRENT_TIMESTAMP FROM session_provider_state
+		WHERE session_id = ? AND provider_key LIKE '`+compactiondb.EngineRecordPrefix+`%'
+	`, branchID, sourceID); err != nil {
+		return fmt.Errorf("copy branch engine records: %w", err)
 	}
 	return nil
 }

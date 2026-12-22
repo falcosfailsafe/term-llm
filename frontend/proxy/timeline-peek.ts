@@ -15,7 +15,7 @@ export interface PeekRow {
 /**
  * Hover card for one chart interval. It is pointer-transparent and hidden from
  * assistive technology: it never covers a bar's hit target, and the pinned
- * detail panel carries the accessible version of the same data.
+ * detail panel explains the same interval in full.
  */
 export function timelinePeek() {
   const view = el('div');

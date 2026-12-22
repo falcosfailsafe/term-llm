@@ -16,24 +16,25 @@ func SortCodeModeCells(result []CodeModeCellSummary) {
 	})
 }
 
-func codeModeRoster(cells []CodeModeCellSummary) string {
+const (
+	codeModeRosterOpen  = "<live_code_cells>\n"
+	codeModeRosterClose = "</live_code_cells>\nStatus as of the next message; later script results and lists replace it. Up to eight live scripts per session. Use wait_script/cancel_script with these handles. Collect session recall output this turn. Other cells survive turn end; human Stop cancels all. Never replay uncertain effects."
+
+	// emptyCodeModeRoster replaces an earlier roster once its cells are gone.
+	emptyCodeModeRoster = codeModeRosterOpen + "none\n" + codeModeRosterClose
+)
+
+// CodeModeRoster describes the supplied cells to the model without labels. It
+// returns nothing without cells.
+func CodeModeRoster(cells []CodeModeCellSummary) string {
 	if len(cells) == 0 {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("<live_code_cells>\n")
+	b.WriteString(codeModeRosterOpen)
 	for _, a := range cells {
 		fmt.Fprintf(&b, "%s %s live=%t more_output=%t unsettled=%d\n", a.CellID, a.Status, a.Live, a.HasMoreOutput, a.UnsettledCalls)
 	}
-	b.WriteString("</live_code_cells>\nUp to eight live scripts per session. Use wait_script/cancel_script with these handles. Collect session recall output this turn. Other cells survive turn end; human Stop cancels all. Never replay uncertain effects.")
+	b.WriteString(codeModeRosterClose)
 	return b.String()
-}
-
-// CodeModeRosterMessage describes the supplied cells to the model without labels.
-func CodeModeRosterMessage(cells []CodeModeCellSummary) []Message {
-	roster := codeModeRoster(cells)
-	if roster == "" {
-		return nil
-	}
-	return []Message{{Role: RoleDeveloper, Parts: []Part{{Type: PartText, Text: roster}}}}
 }

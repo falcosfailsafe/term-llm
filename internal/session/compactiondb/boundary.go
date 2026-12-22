@@ -41,6 +41,14 @@ func ActiveStart(ctx context.Context, tx *sql.Tx, sessionID string, hasCount boo
 	return startSeq, nil
 }
 
+// EngineRecordPrefix starts the provider keys of core.SessionRecords. Readers
+// check those against the transcript, so they outlive changes to it.
+const EngineRecordPrefix = "term-llm.engine."
+
+// ResetProviderStateSQL drops the provider checkpoints of a session whose
+// transcript or inputs changed.
+const ResetProviderStateSQL = `DELETE FROM session_provider_state WHERE session_id = ? AND provider_key NOT LIKE '` + EngineRecordPrefix + `%'`
+
 // Advance publishes the new boundary and cache route and invalidates the old
 // provider checkpoint, all in the transaction that appended the summary.
 func Advance(ctx context.Context, tx interface {
@@ -59,7 +67,7 @@ func Advance(ctx context.Context, tx interface {
 	if _, err := tx.ExecContext(ctx, query, append(args, sessionID)...); err != nil {
 		return fmt.Errorf("update compaction metadata: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM session_provider_state WHERE session_id = ?`, sessionID); err != nil {
+	if _, err := tx.ExecContext(ctx, ResetProviderStateSQL, sessionID); err != nil {
 		return fmt.Errorf("reset provider state for compaction: %w", err)
 	}
 	return nil

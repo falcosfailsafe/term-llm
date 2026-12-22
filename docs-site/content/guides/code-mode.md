@@ -206,8 +206,10 @@ places until the operation actually returns; unrelated cells can proceed.
 
 Observation timeouts, cancelled wait requests and browser disconnects **do not stop cells**.
 Normal turn completion preserves cells except those that used [session recall](#session-recall).
-The next model request includes a compact,
-regenerated roster of live/recent handles, independent of transcript compaction.
+Your next message, or a compaction, sends the model a compact roster of live/recent
+handles if it changed. Rosters are not updated in place or during a turn: editing one
+would make the provider reprocess the conversation after it instead of reading it from
+the prompt cache. Until then the model learns of changes from script results.
 `cancel_script` stops only its target. Explicit human **Stop / Ctrl-C cancels all
 live cells of that session**, including cells from earlier turns. In the Web UI,
 open **Activity → Scripts** for per-cell Cancel, **Stop all scripts** while idle,

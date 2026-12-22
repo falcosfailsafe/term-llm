@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { gunzipSync } from 'node:zlib';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { timelineInterval } from '../proxy/timeline-fixtures';
 import type { ProxyMoneySettings, ProxyState } from '../src/api/proxy-client';
 import type {
   ChartGroup,
@@ -234,6 +235,11 @@ test.beforeEach(async ({ page }) => {
             : undefined;
         return route.fulfill({ json: timeline(range, group, scope, dates) });
       }
+      case `${timelinePath}/interval`: {
+        const start = Date.parse(url.searchParams.get('start')!);
+        const step_ms = url.searchParams.get('grain') === 'hour' ? 60_000 : 1_800_000;
+        return route.fulfill({ json: timelineInterval(start, { step_ms }) });
+      }
       case '/_proxy/api/money':
         if (route.request().method() === 'PUT') {
           settings = route.request().postDataJSON() as ProxyMoneySettings;
@@ -389,7 +395,8 @@ test('Home timeline fits and renders the chart and breakdown on desktop and mobi
     await bars.nth(20).press('Enter');
   }
   await expect(bars.nth(20)).toHaveAttribute('aria-pressed', 'true');
-  await expect(chart.locator('.timeline-detail')).toContainText('Claude Opus 4.7');
+  const detail = chart.locator('.timeline-detail');
+  await expect(detail).toContainText('Where the money went');
   const expectNoOverflow = () =>
     expect
       .poll(() =>
@@ -405,6 +412,9 @@ test('Home timeline fits and renders the chart and breakdown on desktop and mobi
   });
   if (testInfo.project.name === 'mobile') {
     await page.setViewportSize({ width: 320, height: 844 });
+    await expectNoOverflow();
+    await detail.getByRole('tab', { name: 'Trace' }).tap();
+    await expect(detail).toContainText('Costliest completions');
     await expectNoOverflow();
     await chart.getByRole('button', { name: 'Tokens', exact: true }).tap();
     await expect(chart.locator('.timeline-total')).toContainText('tokens');
@@ -429,30 +439,87 @@ test('Home names even one-off expensive models and exposes the four token compon
     await expect(mix.getByText(label, { exact: true })).toBeVisible();
   const rare = rail.locator('li').filter({ hasText: 'Rare Pro' });
   await expect(rare).toContainText('Input: 4 · Output: 3 · Cache read: 2 · Cache write: 1');
-  await page.locator('[data-bucket="29"]').focus();
-  await page.locator('[data-bucket="29"]').press('Enter');
-  await expect(page.locator('.timeline-detail')).toContainText(
-    'Input: 4 · Output: 3 · Cache read: 2 · Cache write: 1',
-  );
   await page.getByRole('button', { name: 'Cost', exact: true }).click();
   await expect(mix).toHaveCount(0);
 });
 
-test('A crowded interval previews its leaders and pins its top 20 with the rest reachable', async ({
+test('A pinned interval is explained and traced, on the tab that was last used', async ({
   page,
   isMobile,
 }) => {
-  const fixture = timeline('30d', 'model');
+  await page.goto(`${home}?range=today&group=model&metric=cost`);
+  const press = (target: Locator) => (isMobile ? target.tap() : target.click());
+  const detail = page.getByRole('region', { name: /^Nov 20, 2026/ });
+  const pin = (index: number) => press(page.locator(`[data-bucket="${index}"]`));
+  const asked = page.waitForRequest((request) =>
+    request.url().includes(`${timelinePath}/interval`),
+  );
+  await pin(9);
+  expect(Object.fromEntries(new URL((await asked).url()).searchParams)).toEqual({
+    start: '2026-11-19T22:00:00.000Z',
+    end: '2026-11-19T23:00:00.000Z',
+    grain: 'hour',
+    currency: 'USD',
+  });
+  await expect(detail).toHaveAccessibleName('Nov 20, 2026, 9:00 AM GMT+11');
+  await expect(detail.getByRole('row', { name: 'Cache write, 5m 1M $5.00 $5.00' })).toBeVisible();
+  await expect(
+    detail.getByRole('img', { name: 'Cost by minute, peak US$5.50 at 9:20 AM' }),
+  ).toBeVisible();
+  const models = detail.getByRole('combobox', { name: 'Showing' });
+  await models.selectOption({ label: 'gpt-6.3-astra via chatgpt, US$4.80 plan estimate' });
+  await expect(detail).toContainText('Covered by a plan.');
+  await expect(models).toBeFocused();
+
+  await press(detail.getByRole('tab', { name: 'Trace' }));
+  await expect(models).toBeHidden();
+  const lane = detail.getByRole('button', { name: /^#1 \$0\.81 3 completions, 1 rewrite/ });
+  await expect(lane.locator('.interval-bar')).toHaveCount(3);
+  await press(lane);
+  await expect(lane).toHaveAttribute('aria-expanded', 'true');
+  // The completions open right under their conversation.
+  const opened = detail.locator('.interval-lane + table');
+  const [above, below] = await Promise.all([lane.boundingBox(), opened.boundingBox()]);
+  expect(below!.y - above!.y - above!.height).toBeLessThan(12);
+  await expect(opened.getByRole('row').nth(1)).toContainText('Rewrote 102K, 18 min after last use');
+  if (!isMobile) {
+    await lane.locator('.interval-bar').last().hover();
+    await expect(detail.locator('.timeline-tip')).toContainText('9:20:00 AM, US$0.54');
+  }
+
+  await press(detail.getByRole('button', { name: 'Next interval' }));
+  await expect(detail).toHaveAccessibleName('Nov 20, 2026, 10:00 AM GMT+11');
+  await expect(lane).toHaveAttribute('aria-expanded', 'false');
+  await expect(lane).toContainText('started 10:01 AM');
+  const query = { range: 'today', group: 'model', metric: 'cost', detail: 'trace' };
+  await expectQuery(page, query);
+  await page.reload();
+  await pin(9);
+  const trace = detail.getByRole('tab', { name: 'Trace' });
+  await expect(trace).toHaveAttribute('aria-selected', 'true');
+  await expect(lane).toContainText('started 9:01 AM');
+  await trace.press('ArrowLeft');
+  await expect(detail.getByRole('tab', { name: 'Explain' })).toBeFocused();
+  await expect(detail).toContainText('Where the money went');
+  await expectQuery(page, { range: 'today', group: 'model', metric: 'cost' });
+});
+
+test('A crowded interval previews its leaders and pins every contributor', async ({
+  page,
+  isMobile,
+}) => {
+  const fixture = timeline('30d', 'client');
   const bucket = fixture.buckets[0]!;
   bucket.series = Array.from({ length: 23 }, (_, i) => ({
     ...bucket.series[0]!,
     key: `crowded-${i}`,
     label: `Contributor ${i}`,
     costs: [{ currency: 'USD', micros: (i + 1) * 1_000_000, estimated: false }],
+    unknown_cost: 0,
     plan: 0,
   }));
   await page.route('**/_proxy/api/timeline?**', (route) => route.fulfill({ json: fixture }));
-  await page.goto(home);
+  await page.goto(`${home}?group=client`);
   const bar = page.locator('[data-bucket="0"]');
   if (isMobile) await bar.tap();
   else {
@@ -463,22 +530,21 @@ test('A crowded interval previews its leaders and pins its top 20 with the rest 
     await bar.click();
   }
   const detail = page.locator('.timeline-detail');
-  const rows = detail.locator('tbody tr');
-  await expect(rows).toHaveCount(20);
-  await expect(rows.first()).toContainText('Contributor 22');
-  await expect(detail.locator('.timeline-detail-total')).toContainText('US$276.00');
-  const more = detail.getByRole('button', { name: '3 more contributors' });
-  if (isMobile) await more.tap();
-  else await more.click();
+  const rows = detail.locator('.timeline-detail-split li');
   await expect(rows).toHaveCount(23);
-  await expect(rows.last()).toContainText('Contributor 0');
+  await expect(rows.first()).toHaveText('Contributor 22US$23.00');
+  await expect(rows.last()).toHaveText('Contributor 0US$1.00');
+  await expect(detail.locator('.timeline-detail-total')).toContainText('US$276.00');
   if (!isMobile) {
+    await detail.getByRole('tab', { name: 'Trace' }).click();
+    const lane = detail.locator('.interval-lane').first();
+    await lane.click();
     const chart = page.locator('.timeline-plot > svg');
     const before = await chart.getAttribute('viewBox');
     await page.setViewportSize({ width: 800, height: 720 });
     await expect(chart).not.toHaveAttribute('viewBox', before!);
     await expect(bar).toHaveAttribute('aria-pressed', 'true');
-    await expect(rows).toHaveCount(23);
+    await expect(lane).toHaveAttribute('aria-expanded', 'true');
   }
   await detail.getByRole('button', { name: 'Dismiss bucket details' }).click();
   await expect(detail).toBeHidden();

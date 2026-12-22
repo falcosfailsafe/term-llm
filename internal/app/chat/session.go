@@ -269,6 +269,7 @@ func (r *chatInvocation) buildChatSessionRuntime(ctx context.Context, launch cha
 	}
 	engine := runtime.NewEngine(provider, cfg)
 	engine.SetCodeModeCellIDReserver(session.CodeCellIDReserver(store))
+	engine.SetSessionRecords(session.EngineRecords(store))
 
 	// Set up debug logger if enabled.
 	// We close the logger manually after MCP cleanup (not via defer) because

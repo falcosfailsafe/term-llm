@@ -5,7 +5,7 @@ package core
 // transformations as Request.Messages, but excludes TurnContext. Native-session
 // providers can validate a stable prefix without mistaking a regenerated roster
 // for an edit to historical instructions. Other providers use Request.Messages,
-// which already includes TurnContext at its normal policy position.
+// where context stays before the user message it was first sent with.
 type ProviderConversation struct {
 	Messages    []Message
 	TurnContext []Message

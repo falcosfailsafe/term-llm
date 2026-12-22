@@ -152,11 +152,12 @@ func (e *Engine) prepareRunProviderRequest(ctx context.Context, req core.Request
 		run.offered.Store(uint32(offered))
 	}
 	req = sanitizeRecallChoices(req, offered)
-	cue := current && offered == recallBoth && req.ToolChoice.Mode != core.ToolChoiceNone
+	// An answer-only turn keeps the cue: dropping it would change a cached prefix.
+	cue := current && offered == recallBoth
 	if brief {
 		return e.prepareRecallBrief(req, cue)
 	}
-	return e.prepareProviderRequestWithContext(req, cue)
+	return e.prepareProviderRequestWithContext(req, cue, req.Ephemeral)
 }
 
 // projectRecallTools preserves ordinary tools and order without mutating the
@@ -317,16 +318,16 @@ func withoutRecallResultBodies(messages []core.Message) []core.Message {
 }
 
 // Keep the prefix up to the first retrieved passage. The brief is a control
-// prompt, not a new user turn: do not move the cue past the last real prompt.
+// prompt, not a new user turn: it gets no turn context of its own.
 func (e *Engine) prepareRecallBrief(req core.Request, cue bool) core.Request {
 	req.Messages = withoutRecallResultBodies(req.Messages)
-	if !cue || len(req.Messages) == 0 {
+	if len(req.Messages) == 0 {
 		return e.prepareProviderRequest(req)
 	}
 	last := len(req.Messages) - 1
 	control := req.Messages[last]
 	req.Messages = req.Messages[:last:last]
-	prepared := e.prepareProviderRequestWithContext(req, true)
+	prepared := e.prepareProviderRequestWithContext(req, cue, true)
 	prepared.Messages = append(prepared.Messages, control)
 	prepared.ProviderConversation.Messages = append(prepared.ProviderConversation.Messages, control)
 	return prepared

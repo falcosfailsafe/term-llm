@@ -20,6 +20,7 @@ func TestProviderConversationExcludesTransientRosterAcrossTurns(t *testing.T) {
 		t.Fatal(err)
 	}
 	awaitCodeModeTerminal(t, e, ctx, cell)
+	waitCodeModeSlotIdle(t, e)
 	firstHistory := []core.Message{core.SystemText("policy"), core.UserText("first review")}
 	first := e.prepareProviderRequest(core.Request{SessionID: "stable-roster", Messages: firstHistory})
 	if first.ProviderConversation == nil || len(first.ProviderConversation.TurnContext) != 1 {
@@ -35,10 +36,10 @@ func TestProviderConversationExcludesTransientRosterAcrossTurns(t *testing.T) {
 	continuedHistory := append(append([]core.Message(nil), firstHistory...), core.AssistantText("old findings"), core.UserText("re-review"))
 	continued := e.prepareProviderRequest(core.Request{SessionID: "stable-roster", Messages: continuedHistory})
 	if !reflect.DeepEqual(continued.ProviderConversation.Messages[:len(firstHistory)], first.ProviderConversation.Messages) {
-		t.Fatal("moving roster changed stable historical identity")
+		t.Fatal("roster changed stable historical identity")
 	}
-	if !strings.Contains(core.MessageText(continued.Messages[3]), "<live_code_cells>") {
-		t.Fatal("current roster was not moved to the follow-up policy position")
+	if want := append(append([]core.Message(nil), first.Messages...), continuedHistory[2:]...); !reflect.DeepEqual(continued.Messages, want) {
+		t.Fatalf("unchanged roster was moved or repeated: %q", messageTexts(continued))
 	}
 	// A rebuilt child restores native provider state, not the old engine's cells.
 	rebuilt := NewEngine(mockprovider.NewMockProvider("mock"), nil)

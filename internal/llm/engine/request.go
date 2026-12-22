@@ -74,22 +74,26 @@ func (e *Engine) IsToolAllowed(name string) bool {
 const indirectVisionInstruction = "Uploaded images are represented as local file-path references for this text-only model. When visual content matters, call the view_image tool with the referenced file_path and, if useful, a focused question. Do not claim to have inspected an image unless you have called view_image or the user-provided text is sufficient."
 
 func (e *Engine) prepareProviderRequest(req core.Request) core.Request {
-	return e.prepareProviderRequestWithContext(req, false)
+	return e.prepareProviderRequestWithContext(req, false, req.Ephemeral)
 }
 
-func (e *Engine) prepareProviderRequestWithContext(req core.Request, recall bool) core.Request {
+// prepareProviderRequestWithContext builds what the provider gets. A preview
+// isn't part of the conversation, so it doesn't affect later requests.
+func (e *Engine) prepareProviderRequestWithContext(req core.Request, recall, preview bool) core.Request {
 	prepared := req
 	prepared.Messages = ProjectProviderMessages(req.Messages, e.IndirectVision(), canCallToolNamed(req, "view_image"))
-	turnContext := e.codeModeTurnContext(req.SessionID)
+	turnContext := core.TurnContext{Discovery: req.ToolDiscoveryNotice, Scripts: core.CodeModeRoster(e.CodeModeCells(req.SessionID))}
 	if recall {
-		prepared.IncludeDeveloperInContinuation = true
-		turnContext = append(turnContext, core.Message{Role: core.RoleDeveloper, Parts: []core.Part{{Type: core.PartText, Text: recallCue}}})
+		turnContext.Recall = recallCue
 	}
 	prepared.ProviderConversation = &core.ProviderConversation{
 		Messages:    prepared.Messages,
-		TurnContext: turnContext,
+		TurnContext: turnContext.Messages(),
 	}
-	prepared.Messages = core.WithTurnContext(prepared.Messages, turnContext)
+	if len(prepared.ProviderConversation.TurnContext) > 0 {
+		prepared.IncludeDeveloperInContinuation = true
+	}
+	prepared.Messages = e.sentTurnContext.Insert(req.SessionID, prepared.Messages, turnContext, preview)
 	return prepared
 }
 

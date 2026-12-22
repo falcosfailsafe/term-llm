@@ -7,19 +7,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"slices"
 	"time"
 
 	"github.com/term-llm/term-llm/internal/app/proxy/moneytimeline"
 )
-
-var timelineScopeGroups = []string{"client", "provider", "model"}
-
-type timelineScope = moneytimeline.Scope
-
-func validTimelineGroup(group string) bool {
-	return group == "total" || slices.Contains(timelineScopeGroups, group)
-}
 
 // An explicit location affects this chart only. Callers without one keep the
 // configured money timezone, which still governs summaries and budgets.
@@ -27,8 +18,8 @@ func (s *Service) moneyTimeline(ctx context.Context, now time.Time, period, grou
 	return s.scopedMoneyTimeline(ctx, now, period, group, loc, nil)
 }
 
-func (s *Service) scopedMoneyTimeline(ctx context.Context, now time.Time, period, group string, loc *time.Location, scope timelineScope) (moneytimeline.Response, error) {
-	if !validTimelineGroup(group) {
+func (s *Service) scopedMoneyTimeline(ctx context.Context, now time.Time, period, group string, loc *time.Location, scope moneytimeline.Scope) (moneytimeline.Response, error) {
+	if !moneytimeline.ValidGroup(group) {
 		return moneytimeline.Response{}, fmt.Errorf("invalid group")
 	}
 	loc, err := s.timelineLocation(ctx, loc)
@@ -63,20 +54,13 @@ func (s *Service) timelineAPIAt(w http.ResponseWriter, r *http.Request, now time
 		fail(w, 400, "Invalid timeline query string")
 		return true
 	}
-	scope := make(timelineScope)
-	for _, dimension := range timelineScopeGroups {
-		param := "scope_" + dimension
-		values := query[param]
-		if len(values) > 1 {
-			fail(w, 400, "Duplicate timeline parameter: "+param)
-			return true
-		}
-		if len(values) == 1 {
-			scope[dimension] = values[0] // A present empty value is an exact key.
-		}
+	scope, err := moneytimeline.ParseScope(query)
+	if err != nil {
+		fail(w, 400, err.Error())
+		return true
 	}
 	period, group := cmp.Or(query.Get("range"), "30d"), cmp.Or(query.Get("group"), "total")
-	if !moneytimeline.ValidRange(period) || !validTimelineGroup(group) {
+	if !moneytimeline.ValidRange(period) || !moneytimeline.ValidGroup(group) {
 		fail(w, 400, "Invalid timeline range or grouping")
 		return true
 	}
@@ -118,5 +102,25 @@ func (s *Service) timelineAPIAt(w http.ResponseWriter, r *http.Request, now time
 		return true
 	}
 	jsonReply(w, 200, out)
+	return true
+}
+
+// timelineIntervalAPI explains one bucket of a chart from the same evidence.
+func (s *Service) timelineIntervalAPI(w http.ResponseWriter, r *http.Request) bool {
+	query, err := moneytimeline.ParseIntervalQuery(r.URL.Query())
+	if err != nil {
+		fail(w, 400, err.Error())
+		return true
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	out, err := moneytimeline.ReadInterval(ctx, s.store.readDB, query)
+	if errors.Is(err, moneytimeline.ErrIntervalTooLarge) {
+		fail(w, 422, "Too many requests to explain at once. Choose a shorter range or one provider.")
+	} else if err != nil {
+		fail(w, 503, "Interval details unavailable")
+	} else {
+		jsonReply(w, 200, out)
+	}
 	return true
 }

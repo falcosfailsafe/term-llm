@@ -139,7 +139,7 @@ func (p *Planner) applyToolSurfaceSelection(req *core.Request, engine *engine.En
 	} else if resolved == ModeDeferred && strategy == StrategyNative {
 		req.NativeToolDiscovery = &core.NativeToolDiscoveryRequest{Search: (&SearchTool{planner: p}).Spec()}
 	}
-	if resolved == ModeDeferred && selection.deferredCount > 0 {
+	if resolved == ModeDeferred && (selection.deferredCount > 0 || strategy == StrategyNative) {
 		// The vocabulary notice is a discovery surface too: never suggest a
 		// rejected or denied remote name just because its server has other tools.
 		advertised := *snapshot
@@ -149,7 +149,7 @@ func (p *Planner) applyToolSurfaceSelection(req *core.Request, engine *engine.En
 				advertised.Tools = append(advertised.Tools, tool)
 			}
 		}
-		ensureDeferredToolSearchInstruction(req, &advertised, selection.serverDetails)
+		req.ToolDiscoveryNotice = deferredToolSearchDeveloperInstruction(&advertised, selection.serverDetails)
 	}
 	toolsAdded := false
 	for _, spec := range req.Tools {

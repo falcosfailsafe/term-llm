@@ -5,9 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
-	"strings"
-	"sync"
 
 	codemodetool "github.com/term-llm/term-llm/internal/codemode/tool"
 	"github.com/term-llm/term-llm/internal/llm/core"
@@ -42,13 +39,8 @@ type ActivateSkillTool struct {
 	loadMCP          mcp.SkillLoader
 	onActivated      SkillActivatedCallback
 	onToolsActivated SkillToolsRegisteredCallback
-	loaded           sync.Map // session ID -> *sync.Map of skill name -> skillContext
+	context          skills.SessionContext
 	codemodetool.ActivationAdmission
-}
-
-type skillContext struct {
-	body     string
-	userTurn int
 }
 
 // NewActivateSkillTool creates a new activate_skill tool.
@@ -154,7 +146,7 @@ func (t *ActivateSkillTool) finishActivation(ctx context.Context, activation *sk
 
 	response := codemodetool.ActivationInstructions(activation, prompt, admitted)
 	response += t.loadMCP.Notes(ctx, activation.MCP)
-	t.skillInstructions(core.SessionIDFromContext(ctx)).Store(activation.Skill.Name, skillContext{body: response})
+	t.context.Activated(core.SessionIDFromContext(ctx), activation.Skill.Name, response)
 	return core.TextOutput(response), nil
 }
 
@@ -173,50 +165,21 @@ func (t *ActivateSkillTool) formatError(errType ToolErrorType, message string) s
 	return payload.ToJSON()
 }
 
-func (t *ActivateSkillTool) skillInstructions(sessionID string) *sync.Map {
-	loaded, _ := t.loaded.LoadOrStore(sessionID, &sync.Map{})
-	return loaded.(*sync.Map)
+// PrepareRequestContext preloads inline references, not leading slash invocations.
+func (t *ActivateSkillTool) PrepareRequestContext(ctx context.Context, sessionID string, messages []core.Message) ([]core.Message, error) {
+	return t.context.Insert(sessionID, messages, func(name string) (string, error) {
+		activation, err := skills.NewActivator(t.registry).Preload(name)
+		if err != nil {
+			return "", err
+		}
+		output, err := t.finishActivation(core.ContextWithSessionID(ctx, sessionID), activation, "", false)
+		return output.Content, err
+	}), nil
 }
 
-// PrepareRequestContext preloads inline references, not leading slash invocations.
-// Bodies are request-only: restore them when absent, without repeating admission.
-func (t *ActivateSkillTool) PrepareRequestContext(ctx context.Context, sessionID string, messages []core.Message) ([]core.Message, error) {
-	if strings.TrimSpace(sessionID) == "" {
-		t.ResetSessionState(sessionID)
-	}
-	loaded := t.skillInstructions(sessionID)
-	names, present := skills.InlineSkillContext(messages)
-	userTurn := 0
-	for _, message := range messages {
-		if message.Role == core.RoleUser {
-			userTurn++
-		}
-	}
-	for _, name := range names {
-		if _, seen := loaded.Load(name); seen {
-			continue
-		}
-		activation, err := skills.NewActivator(t.registry).Preload(name)
-		if err == nil {
-			if output, err := t.finishActivation(core.ContextWithSessionID(ctx, sessionID), activation, "", false); err == nil {
-				loaded.Store(name, skillContext{body: output.Content, userTurn: userTurn})
-			}
-		}
-	}
-	names = names[:0]
-	loaded.Range(func(name, _ any) bool {
-		names = append(names, name.(string))
-		return true
-	})
-	sort.Strings(names)
-	for _, name := range names {
-		cached, _ := loaded.Load(name)
-		context := cached.(skillContext)
-		if !strings.Contains(present, context.body) {
-			messages = core.InsertRequestContext(messages, core.Message{Role: core.RoleDeveloper, Parts: []core.Part{{Type: core.PartText, Text: context.body}}}, context.userTurn)
-		}
-	}
-	return messages, nil
+// SetSessionRecords lets preloaded instructions survive a restart.
+func (t *ActivateSkillTool) SetSessionRecords(records func() core.SessionRecords) {
+	t.context.SetRecords(records)
 }
 
 // PrepareCompactionContext forgets auto-load dedup at a known context boundary.
@@ -227,7 +190,7 @@ func (t *ActivateSkillTool) PrepareCompactionContext(_ context.Context, sessionI
 
 // ResetSessionState also handles out-of-band transcript changes such as undo.
 func (t *ActivateSkillTool) ResetSessionState(sessionID string) {
-	t.loaded.Delete(sessionID)
+	t.context.Reset(sessionID)
 }
 
 // SetSkillMCPLoader binds the session loader before execution.

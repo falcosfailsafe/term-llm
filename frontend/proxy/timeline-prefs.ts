@@ -2,6 +2,7 @@ import type { ChartGroup, ChartRange } from '../src/api/proxy-timeline';
 import { localDay, mappedPreset, validDates } from './timeline-dates';
 
 export type Metric = 'cost' | 'tokens';
+export type DetailTab = 'explain' | 'trace';
 export interface TimelinePrefs {
   metric: Metric;
   range: ChartRange;
@@ -10,10 +11,20 @@ export interface TimelinePrefs {
   group: ChartGroup;
   /** Preferred currency; ignored when the data has none of it. */
   currency?: string;
+  /** Tab that interval details open on, unless it is the default. */
+  detail?: Exclude<DetailTab, 'explain'>;
 }
 export const defaultTimelinePrefs: TimelinePrefs = { metric: 'cost', range: '30d', group: 'model' };
 /** Home-only query parameters; other tabs drop them. */
-export const timelineQueryKeys = ['metric', 'range', 'group', 'currency', 'from', 'to'] as const;
+export const timelineQueryKeys = [
+  'metric',
+  'range',
+  'group',
+  'currency',
+  'from',
+  'to',
+  'detail',
+] as const;
 const storageKey = 'term-llm-proxy-home-view';
 const metrics: Metric[] = ['cost', 'tokens'];
 const ranges: ChartRange[] = ['today', '7d', '30d'];
@@ -43,6 +54,7 @@ function parse(source: Record<string, unknown>): TimelinePrefs {
   }
   if (typeof source.currency === 'string' && /^[A-Z]{3}$/.test(source.currency))
     prefs.currency = source.currency;
+  if (source.detail === 'trace') prefs.detail = source.detail;
   return prefs;
 }
 /**

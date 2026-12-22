@@ -255,10 +255,13 @@ func (s *SQLiteStore) CreateBranch(ctx context.Context, sourceSessionID string, 
 
 // copyBranchInheritance carries workspace grants and reserves the source's
 // agent handles and script cell IDs so copied history cannot be retargeted. It
-// also copies the prompt cache setting.
+// also copies the prompt cache setting and the engine's session records.
 func (s *SQLiteStore) copyBranchInheritance(ctx context.Context, q sqliteExecer, childID, sourceSessionID string) error {
 	if _, err := q.ExecContext(ctx, branchtree.CopyWorkspaceGrantsSQL, childID, sourceSessionID); err != nil {
 		return fmt.Errorf("copy branch workspace grants: %w", err)
+	}
+	if err := branchtree.InheritEngineRecords(ctx, q, childID, sourceSessionID); err != nil {
+		return err
 	}
 	if s.hasAgentHandles {
 		if _, err := q.ExecContext(ctx, agentrundb.InheritHandlesSQL, childID, sourceSessionID); err != nil {

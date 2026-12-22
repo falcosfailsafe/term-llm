@@ -125,6 +125,7 @@ func Run(ctx context.Context, args []string, opts Options, deps Dependencies) er
 		return err
 	}
 	engine := appruntime.NewEngine(provider, cfg)
+	engine.SetSessionRecords(session.EngineRecords(store))
 	defer engine.CloseCodeMode()
 
 	// Set up debug logger if enabled

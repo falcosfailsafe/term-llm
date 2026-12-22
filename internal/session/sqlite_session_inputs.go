@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"github.com/term-llm/term-llm/internal/llm/core"
+	"github.com/term-llm/term-llm/internal/session/compactiondb"
 )
 
 // RefreshSessionInputs does not insert history, normalize equal tool settings,
@@ -93,7 +94,7 @@ func (s *SQLiteStore) RefreshSessionInputs(ctx context.Context, id, prompt, sele
 			}
 		}
 		if result.Changed() || slices.Contains(opts, ResetSessionInputProviderState) {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM session_provider_state WHERE session_id=?`, id); err != nil {
+			if _, err := tx.ExecContext(ctx, compactiondb.ResetProviderStateSQL, id); err != nil {
 				return err
 			}
 		}

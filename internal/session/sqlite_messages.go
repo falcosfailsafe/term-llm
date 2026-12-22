@@ -1076,7 +1076,7 @@ func (s *SQLiteStore) UndoLastUserTurn(ctx context.Context, sessionID string, ex
 	if _, err := conn.ExecContext(ctx, `DELETE FROM messages WHERE session_id = ? AND (sequence > ? OR (sequence = ? AND id >= ?))`, sessionID, startSeq, startSeq, startID); err != nil {
 		return TranscriptMutationResult{}, fmt.Errorf("delete undo suffix: %w", err)
 	}
-	if _, err := conn.ExecContext(ctx, `DELETE FROM session_provider_state WHERE session_id = ?`, sessionID); err != nil {
+	if _, err := conn.ExecContext(ctx, compactiondb.ResetProviderStateSQL, sessionID); err != nil {
 		return TranscriptMutationResult{}, fmt.Errorf("reset provider state for undo: %w", err)
 	}
 	if err := s.recomputeTranscriptMetadata(ctx, conn, sessionID, true); err != nil {
@@ -1166,7 +1166,7 @@ func (s *SQLiteStore) RedoLastUserTurn(ctx context.Context, sessionID string, ex
 			return TranscriptMutationResult{}, fmt.Errorf("restore redo message %d: %w", i, err)
 		}
 	}
-	if _, err := conn.ExecContext(ctx, `DELETE FROM session_provider_state WHERE session_id = ?`, sessionID); err != nil {
+	if _, err := conn.ExecContext(ctx, compactiondb.ResetProviderStateSQL, sessionID); err != nil {
 		return TranscriptMutationResult{}, fmt.Errorf("reset provider state for redo: %w", err)
 	}
 	if err := s.recomputeTranscriptMetadata(ctx, conn, sessionID, false); err != nil {

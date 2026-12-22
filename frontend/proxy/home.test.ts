@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { fireEvent, getByRole, getByText, queryByRole, waitFor } from '@testing-library/preact';
+import { fireEvent, getByRole, getByText, waitFor } from '@testing-library/preact';
 import {
   ProxyAPIError,
   ProxyClient,
@@ -10,6 +10,8 @@ import {
 import type { MoneyTimeline, TimelineSeries } from '../src/api/proxy-timeline';
 import { homeView, moneyAmount, moneyLabel } from './home';
 import { timelineView } from './timeline';
+import type { IntervalLoad } from './timeline-detail';
+import { timelineInterval } from './timeline-fixtures';
 import type { TimelinePrefs } from './timeline-prefs';
 import type { UIContext } from './dom';
 
@@ -70,13 +72,16 @@ function mount(
   load = vi.fn().mockResolvedValue(data()),
   prefs: TimelinePrefs = { metric: 'cost', range: initial.range, group: 'model' },
 ) {
-  const view = timelineView(initial, load, prefs);
+  const loadInterval = vi.fn<IntervalLoad>().mockResolvedValue(timelineInterval(0));
+  const onChange = vi.fn();
+  const view = timelineView(initial, load, loadInterval, prefs, onChange);
   document.body.append(view);
-  return { view, load };
+  return { view, load, loadInterval, onChange };
 }
-function detailRows(view: HTMLElement): (string | null)[][] {
-  return Array.from(view.querySelectorAll('.timeline-detail tbody tr'), (row) =>
-    Array.from(row.children, (cell) => cell.textContent),
+/** Names and amounts by client or provider in the pinned interval. */
+function split(view: HTMLElement): (string | null)[][] {
+  return Array.from(view.querySelectorAll('.timeline-detail-split li'), (row) =>
+    Array.from(row.childNodes, (node) => node.textContent).slice(1),
   );
 }
 afterEach(() => {
@@ -108,8 +113,8 @@ it('shows a compact empty state with working controls instead of empty chart tar
   fireEvent.click(getByRole(view, 'button', { name: '7d' }));
   await waitFor(() => expect(view.querySelectorAll('[data-bucket]')).toHaveLength(2));
 });
-it('previews by pointer and pins by tap or keyboard, showing amounts, clients and missing counts', () => {
-  const { view } = mount(data([series({ unknown_cost: 2 })]));
+it('previews by pointer and pins by tap or keyboard, marking incomplete amounts', () => {
+  const { view, loadInterval } = mount(data([series({ unknown_cost: 2 })]));
   const bar = view.querySelector('[data-bucket="0"]')!;
   const peek = view.querySelector('.timeline-peek')!;
   const detail = view.querySelector('.timeline-detail')!;
@@ -122,21 +127,70 @@ it('previews by pointer and pins by tap or keyboard, showing amounts, clients an
   fireEvent.click(bar);
   expect(bar).toHaveAttribute('aria-pressed', 'true');
   expect(detail).not.toHaveAttribute('hidden');
-  expect(Array.from(detail.querySelectorAll('thead th'), (cell) => cell.textContent)).toEqual([
-    'Model',
-    'Cost',
-    'Incomplete',
-  ]);
-  expect(detailRows(view)).toEqual([['Kitchen Mac', '≥ US$1.20', '2']]);
+  expect(detail.querySelector('.timeline-detail-total')).toHaveTextContent('≥ US$1.20');
   expect(view.querySelector('.timeline-total')).toHaveTextContent('≥ US$1.20');
+  // The times are the server's own, so that the details cover what the bar does.
+  expect(loadInterval).toHaveBeenCalledExactlyOnceWith(
+    {
+      start: '2026-11-15T13:00:00Z',
+      end: '2026-11-16T13:00:00Z',
+      grain: 'day',
+      currency: 'USD',
+      scope: undefined,
+    },
+    expect.any(AbortSignal),
+  );
   fireEvent.keyDown(bar, { key: 'ArrowRight' });
   const next = view.querySelector('[data-bucket="1"]')!;
   expect(next).toHaveFocus();
   expect(next).toHaveAttribute('aria-pressed', 'true');
   expect(detail).toHaveTextContent('No activity');
+  expect(loadInterval).toHaveBeenCalledTimes(1);
   fireEvent.keyDown(next, { key: 'Enter' });
   expect(next).toHaveAttribute('aria-pressed', 'false');
   expect(detail).toHaveAttribute('hidden');
+});
+it('explains the pinned interval in the plotted currency and scope, once per change of either', async () => {
+  const initial = data([
+    series({
+      costs: [
+        { currency: 'USD', micros: 1000000, estimated: false },
+        { currency: 'AUD', micros: 7000000, estimated: false },
+      ],
+    }),
+  ]);
+  initial.currencies = ['USD', 'AUD'];
+  const { view, loadInterval } = mount(initial, vi.fn().mockResolvedValue(initial));
+  const detail = view.querySelector<HTMLElement>('.timeline-detail')!;
+  const asked = () => loadInterval.mock.lastCall?.[0];
+  fireEvent.click(view.querySelector('[data-bucket="0"]')!);
+  await waitFor(() => expect(detail.querySelector('.interval-receipt')).not.toBeNull());
+  // The tabs already tell models apart.
+  expect(split(view)).toEqual([]);
+  fireEvent.click(getByRole(view, 'button', { name: 'Tokens' }));
+  expect(detail.querySelector('.timeline-detail-total')).toHaveTextContent('1,500 tokens');
+  expect(detail.querySelector('.interval-receipt')).not.toBeNull();
+  fireEvent.click(getByRole(view, 'button', { name: 'Cost' }));
+  expect(loadInterval).toHaveBeenCalledTimes(1);
+  fireEvent.change(getByRole(view, 'combobox', { name: 'Currency' }), { target: { value: 'AUD' } });
+  expect(loadInterval).toHaveBeenCalledTimes(2);
+  expect(asked()).toMatchObject({ currency: 'AUD', scope: undefined });
+  fireEvent.click(getByRole(view, 'button', { name: /^Kitchen Mac:/ }));
+  await waitFor(() => expect(view).toHaveAttribute('aria-busy', 'false'));
+  expect(detail).not.toBeVisible();
+  fireEvent.click(view.querySelector('[data-bucket="0"]')!);
+  expect(asked()).toMatchObject({ currency: 'AUD', scope: { model: 'client-a' } });
+});
+it('opens details on the last chosen tab, which resetting the chart leaves alone', async () => {
+  const prefs = { metric: 'tokens', range: '30d', group: 'model', detail: 'trace' } as const;
+  const { view, onChange } = mount(data(), undefined, prefs);
+  fireEvent.click(view.querySelector('[data-bucket="0"]')!);
+  const trace = await waitFor(() => getByRole(view, 'tab', { name: 'Trace' }));
+  expect(trace).toHaveAttribute('aria-selected', 'true');
+  fireEvent.click(getByRole(view, 'button', { name: 'Reset view' }));
+  expect(onChange).toHaveBeenLastCalledWith({ ...prefs, metric: 'cost' });
+  fireEvent.click(getByRole(view, 'tab', { name: 'Explain' }));
+  expect(onChange).toHaveBeenLastCalledWith({ ...prefs, metric: 'cost', detail: undefined });
 });
 it('dismisses pinned details back to the bar without reopening a preview', () => {
   const { view } = mount();
@@ -191,7 +245,7 @@ it('spotlights a rail series across the chart', () => {
   fireEvent.pointerLeave(view.querySelector('.timeline-body')!);
   expect(plot).not.toHaveClass('timeline-spotlight');
 });
-it('shows the interval’s top 20 by the active metric and currency without truncating its total', () => {
+it('ranks an interval’s contributors by the active metric and currency without truncating its total', () => {
   const rows = Array.from({ length: 22 }, (_, i) =>
     series({
       key: `model-${i}`,
@@ -208,36 +262,35 @@ it('shows the interval’s top 20 by the active metric and currency without trun
   initial.buckets[1]!.series = [
     series({ ...rows[0]!, costs: [{ currency: 'USD', micros: 500_000_000, estimated: false }] }),
   ];
-  const { view } = mount(initial);
+  const { view } = mount(initial, undefined, { metric: 'cost', range: '30d', group: 'client' });
   const bar = (i: number) => view.querySelector(`[data-bucket="${i}"]`)!;
   const peek = view.querySelector('.timeline-peek')!;
   const detail = view.querySelector('.timeline-detail')!;
-  const names = () => detailRows(view).map((row) => row[0]);
+  const names = () => split(view).map(([name]) => name);
   fireEvent.pointerMove(bar(0));
   expect(
     Array.from(peek.querySelectorAll('.timeline-peek-rows > span'), (el) => el.textContent),
   ).toEqual(['Model 21', 'Model 20', 'Model 19', 'Model 18', 'Model 17', '+16 more']);
   expect(peek.querySelector('.timeline-peek-head')).toHaveTextContent('US$231.00');
   fireEvent.click(bar(0));
+  // Nothing was spent on Model 0.
+  expect(split(view)[0]).toEqual(['Model 21', 'US$21.00']);
   expect(names()).toEqual(
     rows
-      .slice(2)
+      .slice(1)
       .reverse()
       .map((row) => row.label),
   );
   expect(detail.querySelector('.timeline-detail-total')).toHaveTextContent('US$231.00');
-  fireEvent.click(getByRole(detail as HTMLElement, 'button', { name: '2 more contributors' }));
-  expect(names().slice(20)).toEqual(['Model 1', 'Model 0']);
   fireEvent.click(getByRole(detail as HTMLElement, 'button', { name: 'Next interval' }));
   expect(bar(1)).toHaveAttribute('aria-pressed', 'true');
-  expect(names()).toEqual(['Model 0']);
+  expect(split(view)).toEqual([['Model 0', 'US$500.00']]);
   expect(getByRole(detail as HTMLElement, 'button', { name: 'Next interval' })).toBeDisabled();
-  expect(queryByRole(detail as HTMLElement, 'button', { name: /more contributors/ })).toBeNull();
   fireEvent.click(getByRole(detail as HTMLElement, 'button', { name: 'Previous interval' }));
   fireEvent.change(getByRole(view, 'combobox', { name: 'Currency' }), { target: { value: 'AUD' } });
   expect(names()[0]).toBe('Model 7');
   fireEvent.click(getByRole(view, 'button', { name: 'Tokens' }));
-  expect(names().slice(0, 20)).toEqual(rows.slice(0, 20).map((row) => row.label));
+  expect(names()).toEqual(rows.map((row) => row.label));
 });
 it('uses actual usage tokens without double counting cache/reasoning client-side', () => {
   const { view } = mount();
@@ -279,11 +332,9 @@ it('plots plan estimates by default and identifies the plan amount without calli
   expect(view.querySelector('.timeline-total')).toHaveTextContent('≈ US$0.03');
   expect(view).toHaveTextContent('Plan estimates aren’t charges.');
   fireEvent.click(view.querySelector('[data-bucket="0"]')!);
-  expect(detailRows(view)).toEqual([['Kitchen Mac', '≈ US$0.03', 'US$0.02', '1']]);
-  expect(view.querySelector('.timeline-detail thead')).toHaveTextContent('Plan estimate');
+  expect(view.querySelector('.timeline-detail-total')).toHaveTextContent('≈ US$0.03');
   fireEvent.click(getByRole(view, 'button', { name: 'Tokens' }));
   expect(getByRole(view, 'heading', { level: 2 })).toHaveTextContent('Tokens');
-  expect(view.querySelector('.timeline-detail')).not.toHaveTextContent('Plan estimate');
   expect(view.querySelector('.timeline-heading small')).not.toBeVisible();
 });
 it('separates currencies explicitly and never sums USD with AUD', () => {
@@ -514,11 +565,14 @@ it('Home loads the authenticated timeline, with retry after failure', async () =
   const api = new ProxyClient(vi.fn());
   vi.spyOn(api, 'summary').mockRejectedValue(new Error('summary unavailable'));
   vi.spyOn(api, 'timeline').mockRejectedValueOnce(new Error('offline')).mockResolvedValue(data());
+  vi.spyOn(api, 'timelineInterval').mockResolvedValue(timelineInterval(0));
   const view = homeView({ routes: [], mode: 'file' } as unknown as ProxyState, api, context());
   document.body.append(view);
   await waitFor(() => expect(view.textContent).toContain('Chart unavailable'));
   fireEvent.click(getByRole(view, 'button', { name: 'Retry' }));
   await waitFor(() => expect(view.querySelector('.timeline-plot svg')).not.toBeNull());
+  fireEvent.click(view.querySelector('[data-bucket="0"]')!);
+  await waitFor(() => expect(getByRole(view, 'tab', { name: 'Explain' })).toBeVisible());
   expect(getByRole(view, 'combobox', { name: 'Grouping' })).toHaveValue('model');
   expect(api.timeline).toHaveBeenCalledWith(
     '30d',
@@ -569,23 +623,30 @@ it('uses the existing authenticated no-store transport for timeline and money se
   fetcher
     .mockResolvedValueOnce(new Response(JSON.stringify({ csrf: 'session-csrf' })))
     .mockResolvedValueOnce(new Response(JSON.stringify(data())))
+    .mockResolvedValueOnce(new Response(JSON.stringify(timelineInterval(0))))
     .mockResolvedValueOnce(new Response(null, { status: 204 }));
   const api = new ProxyClient(fetcher);
   await api.login('admin');
   await api.timeline('7d', 'client', 'Australia/Sydney');
+  const { signal } = new AbortController();
+  // A present empty key selects unattributed requests.
+  const scope = { client: '', model: 'model:a&b' };
+  const { start, end } = data().buckets[0]!;
+  await api.timelineInterval({ start, end, grain: 'day', currency: 'USD', scope }, signal);
   await api.money({ timezone: 'UTC' });
+  const read = { credentials: 'same-origin', cache: 'no-store', redirect: 'error', method: 'GET' };
   expect(fetcher).toHaveBeenNthCalledWith(
     2,
     '/_proxy/api/timeline?range=7d&group=client&timezone=Australia%2FSydney',
-    expect.objectContaining({
-      credentials: 'same-origin',
-      cache: 'no-store',
-      redirect: 'error',
-      method: 'GET',
-    }),
+    expect.objectContaining(read),
   );
   expect(fetcher).toHaveBeenNthCalledWith(
     3,
+    '/_proxy/api/timeline/interval?start=2026-11-15T13%3A00%3A00Z&end=2026-11-16T13%3A00%3A00Z&grain=day&currency=USD&scope_client=&scope_model=model%3Aa%26b',
+    expect.objectContaining({ ...read, signal }),
+  );
+  expect(fetcher).toHaveBeenNthCalledWith(
+    4,
     '/_proxy/api/money',
     expect.objectContaining({
       headers: expect.objectContaining({ 'X-CSRF-Token': 'session-csrf' }),
@@ -606,14 +667,17 @@ it('keeps exact money/request classification and tiny amounts without inventing 
 it('keeps missing counts additive exactly once across grouped series', () => {
   const { view } = mount(
     data([series({ unknown_cost: 1 }), series({ key: 'other', label: 'Studio', unknown_cost: 0 })]),
+    undefined,
+    { metric: 'cost', range: '30d', group: 'provider' },
   );
   const incomplete = '1 request with incomplete cost data';
   expect(view.querySelector('.timeline-footer')).toHaveTextContent(incomplete);
   fireEvent.click(view.querySelector('[data-bucket="0"]')!);
-  expect(detailRows(view)).toEqual([
-    ['Kitchen Mac', '≥ US$1.20', '1'],
-    ['Studio', '≈ US$1.20', '—'],
+  expect(split(view)).toEqual([
+    ['Kitchen Mac', '≥ US$1.20'],
+    ['Studio', '≈ US$1.20'],
   ]);
+  expect(view.querySelector('.timeline-detail-total')).toHaveTextContent('≥ US$2.40');
 });
 it('does not restore stale data when metric changes after a failed range request', async () => {
   const { view } = mount(data(), vi.fn().mockRejectedValue(new Error('offline')));

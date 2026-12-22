@@ -13,8 +13,8 @@ import (
 
 // claudeStableMessages returns the durable transcript that resume boundaries are
 // measured against. req.Messages also carries request-only context, such as the
-// live script roster, that moves or disappears next turn. Counting it made every
-// later turn look like a history rewrite and replay the whole transcript.
+// live script roster, that a restarted engine can't repeat. Counting it would
+// make that look like a history rewrite and replay the whole transcript.
 func claudeStableMessages(req core.Request) []core.Message {
 	if req.ProviderConversation != nil {
 		return req.ProviderConversation.Messages

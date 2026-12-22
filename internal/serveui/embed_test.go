@@ -381,8 +381,11 @@ func TestProductionBundleSizeBudgets(t *testing.T) {
 		// The secrets table (row actions, menu, inline replace, narrow layout)
 		// takes CSS from 101.8/21.0 to 105.0/21.6 kB; JS stays within budget.
 		// The Admin model-price refresh then takes JS to ~417.6/141.8 kB.
-		"dist/proxy.js":  {raw: 419_000, gzip: 142_400},
-		"dist/proxy.css": {raw: 105_900, gzip: 21_800},
+		// Explaining a Home bar in two tabs (itemized cost and cache losses, and
+		// a trace of its conversations) replaces the contributor table. It takes
+		// JS to ~434.4/147.7 kB and CSS from 105.3/21.6 to 111.9/23.0 kB.
+		"dist/proxy.js":  {raw: 438_500, gzip: 149_100},
+		"dist/proxy.css": {raw: 113_000, gzip: 23_200},
 	}
 	for name, budget := range budgets {
 		body, err := testBuildAsset(name)

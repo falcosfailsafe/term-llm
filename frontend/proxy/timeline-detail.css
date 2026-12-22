@@ -1,0 +1,650 @@
+/* Pinned interval details: a head with stepping controls, then two tabs that
+   explain the same completions, as totals (Explain) or one by one (Trace). */
+
+.timeline-detail {
+  position: relative;
+  display: grid;
+  grid-template-rows: 1fr;
+  animation: timeline-detail-open 280ms var(--timeline-ease);
+}
+
+.timeline-detail[hidden] {
+  display: none;
+}
+
+@keyframes timeline-detail-open {
+  from {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+
+.timeline-detail-card {
+  container: timeline-detail / inline-size;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  margin-top: 1rem;
+  padding: 0.7rem 0.9rem 0.9rem;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.timeline-detail-head {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.timeline-detail-head strong {
+  min-width: 0;
+  padding-inline: 0.25rem;
+  font-size: 0.85rem;
+  font-weight: 650;
+}
+
+.timeline-detail-total {
+  margin-inline: auto 0.4rem;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.timeline-detail .timeline-detail-step {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  min-height: 1.75rem;
+  padding: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--muted);
+  font-size: 0.95rem;
+  line-height: 1;
+}
+
+.timeline-detail .timeline-detail-step:hover:not(:disabled) {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.timeline-detail-step:disabled {
+  opacity: 0.4;
+}
+
+.timeline-detail-split {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.15rem 1.1rem;
+  margin: 0.6rem 0 0;
+  padding: 0;
+  font-size: 0.8rem;
+  list-style: none;
+}
+
+.timeline-detail-split[hidden] {
+  display: none;
+}
+
+.timeline-detail-split li {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.timeline-detail-split b {
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.timeline-detail-content {
+  margin-top: 0.75rem;
+}
+
+/* Dim what is being replaced, but not for answers that arrive at once. */
+.timeline-detail[aria-busy='true'] .timeline-detail-content {
+  opacity: 0.45;
+  pointer-events: none;
+  transition: opacity 200ms ease 150ms;
+}
+
+.timeline-detail-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin-bottom: 0.9rem;
+}
+
+.timeline-detail-tools[hidden],
+.timeline-detail-picker[hidden] {
+  display: none;
+}
+
+.timeline-detail-tools .provider-tabs {
+  margin: 0;
+  background: var(--surface-3);
+}
+
+.timeline-detail-picker {
+  flex: 0 1 auto;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+
+.timeline-detail-picker select {
+  width: auto;
+  height: 2rem;
+  padding-block: 0.2rem;
+  border-color: var(--border-strong);
+  font-size: 0.82rem;
+  font-weight: 550;
+  text-overflow: ellipsis;
+}
+
+.timeline-detail-message {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+/* Leave room for the first answer, which would otherwise push the page down. */
+.timeline-detail[aria-busy='true'] .timeline-detail-message {
+  min-height: 24rem;
+}
+
+.timeline-detail [data-part] {
+  background: var(--part);
+}
+
+.timeline-detail [data-part='input'] {
+  --part: #4f63c7;
+}
+
+.timeline-detail [data-part='output'] {
+  --part: #087e71;
+}
+
+.timeline-detail [data-part='cache_read'] {
+  --part: #9b51b6;
+}
+
+.timeline-detail :is([data-part='cache_write'], [data-part='rewritten']) {
+  --part: #b56a06;
+}
+
+.timeline-detail [data-part='new_context'] {
+  --part: #ecc68e;
+}
+
+.timeline-detail [data-part='whole'] {
+  --part: #75859b;
+}
+
+/* Reads fill most of a trace; a pale tone lets the rewrites stand out. */
+.interval-lanes {
+  --read: #d8bfe2;
+}
+
+.timeline-detail .interval-lanes [data-part='cache_read'] {
+  --part: var(--read);
+}
+
+.interval-muted {
+  color: var(--muted);
+}
+
+.interval-warn {
+  color: var(--warn);
+}
+
+.interval-unbroken {
+  white-space: nowrap;
+}
+
+.timeline-detail :is(h3, p, dl, dd) {
+  margin: 0;
+}
+
+.timeline-detail h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.1rem 1rem;
+  margin-bottom: 0.45rem;
+  font-size: 0.82rem;
+  font-weight: 650;
+}
+
+.timeline-detail h3 .interval-muted {
+  font-weight: 500;
+}
+
+.timeline-detail p.interval-note {
+  margin-top: 0.6rem;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.interval-swatch {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-inline-end: 0.4rem;
+  border-radius: var(--radius-xs);
+}
+
+.interval-strip {
+  display: flex;
+  gap: 1px;
+  height: 12px;
+  overflow: hidden;
+  background: var(--surface-3);
+  border-radius: var(--radius-sm);
+}
+
+.interval-strip > i {
+  flex: 0 0 0;
+}
+
+.interval-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.9rem;
+  color: var(--muted);
+  font-size: 0.74rem;
+  font-weight: 500;
+}
+
+.timeline-detail table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8rem;
+}
+
+.timeline-detail :is(th, td) {
+  padding: 0.32rem 0.45rem;
+  font-weight: 500;
+  line-height: 1.35;
+  text-align: right;
+  vertical-align: top;
+  white-space: nowrap;
+}
+
+.timeline-detail thead th {
+  padding-block: 0 0.35rem;
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 550;
+  vertical-align: bottom;
+}
+
+.timeline-detail :is(tbody, tfoot) :is(th, td) {
+  border-top: 1px solid var(--border);
+}
+
+.timeline-detail :is(th, td):first-child {
+  padding-inline-start: 0;
+  text-align: left;
+}
+
+.timeline-detail :is(th, td):last-child {
+  padding-inline-end: 0;
+}
+
+.timeline-detail tfoot :is(th, td) {
+  font-weight: 650;
+}
+
+/* Explain */
+
+.interval-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  gap: 1.1rem 1.8rem;
+}
+
+.interval-receipt tbody th {
+  font-weight: 650;
+}
+
+.timeline-detail .interval-share :is(th, td) {
+  padding-top: 0;
+  border-top: 0;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.timeline-detail .interval-share th {
+  padding-inline-start: 1rem;
+}
+
+.interval-columns .interval-strip + p {
+  margin-top: 0.5rem;
+  font-size: 0.82rem;
+  text-wrap: pretty;
+}
+
+.interval-rewrites {
+  margin-top: 0.8rem;
+}
+
+.timeline-detail .interval-rewrites tbody th {
+  white-space: normal;
+}
+
+.interval-rewrites small {
+  display: block;
+  font-size: 0.72rem;
+}
+
+.interval-rewrites tbody tr:not(.interval-muted) td:last-child {
+  font-weight: 650;
+}
+
+.interval-time {
+  margin-top: 1.1rem;
+}
+
+.interval-bins {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 72px;
+  border-bottom: 1px solid var(--border-strong);
+}
+
+.interval-bins > span {
+  display: flex;
+  flex: 1;
+  flex-direction: column-reverse;
+  min-width: 0;
+  height: 100%;
+}
+
+.interval-bins i:last-child {
+  border-radius: var(--radius-xs) var(--radius-xs) 0 0;
+}
+
+.interval-ticks {
+  position: relative;
+  height: 1.2rem;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 0.7rem;
+}
+
+.interval-ticks > span {
+  position: absolute;
+  white-space: nowrap;
+}
+
+.interval-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(5.5rem, 1fr));
+  gap: 0.6rem 0.8rem;
+}
+
+.timeline-detail .interval-facts {
+  margin-top: 0.8rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+
+.interval-facts dt {
+  color: var(--muted);
+  font-size: 0.74rem;
+}
+
+.interval-facts dd {
+  font-size: 0.86rem;
+  font-weight: 650;
+}
+
+/* Trace */
+
+.interval-figures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 1.1rem;
+  margin-top: 0.5rem;
+  font-size: 0.8rem;
+}
+
+.interval-figures b {
+  font-weight: 650;
+}
+
+.interval-lanes,
+.interval-costliest {
+  margin-top: 1.1rem;
+}
+
+.interval-lanes > div > div {
+  border-top: 1px solid var(--border);
+}
+
+.interval-lanes > div > div:has([aria-expanded='true']) {
+  background: var(--surface);
+  border-top-color: transparent;
+  border-radius: var(--radius-md);
+  box-shadow: 0 0 0 1px var(--border-strong);
+}
+
+.timeline-detail .interval-lane {
+  display: grid;
+  grid-template-columns: 10.2rem minmax(0, 1fr);
+  align-items: end;
+  gap: 0.2rem 0.9rem;
+  width: 100%;
+  padding: 0.45rem 0.35rem;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  font-weight: inherit;
+  text-align: left;
+}
+
+.timeline-detail .interval-lane:hover {
+  background: rgb(0 0 0 / 3%);
+}
+
+.timeline-detail .interval-lane + .interval-completions {
+  width: calc(100% - 0.7rem);
+  margin: 0.2rem 0.35rem 0.35rem;
+}
+
+.interval-completions caption {
+  padding-bottom: 0.35rem;
+  font-weight: 650;
+  text-align: left;
+}
+
+.interval-lane-name {
+  align-self: center;
+  min-width: 0;
+  font-size: 0.82rem;
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.interval-lane-name b {
+  margin-inline-start: 0.25rem;
+}
+
+.interval-lane-name small {
+  display: block;
+  font-size: 0.73rem;
+  font-weight: 500;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.interval-sequence {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 4px 0;
+  min-width: 0;
+  min-height: 46px;
+}
+
+.interval-bar {
+  flex: 0 0 var(--bar);
+  height: var(--height);
+  margin-inline-end: var(--space);
+  background: linear-gradient(
+    to top,
+    var(--read) var(--read-to),
+    #b56a06 var(--read-to) var(--known-to),
+    #ecc68e var(--known-to)
+  );
+}
+
+.interval-bar:hover {
+  filter: brightness(0.82);
+}
+
+.interval-gap {
+  flex: 0 0 9px;
+  height: 46px;
+  margin-inline-end: 3px;
+  background: linear-gradient(to right, transparent 4px, #9aa1ab 4px 5px, transparent 5px);
+}
+
+.interval-key .interval-gap {
+  display: inline-block;
+  height: 0.8em;
+  margin-inline-end: 0.15rem;
+  vertical-align: -0.1em;
+  width: 9px;
+}
+
+.timeline-detail .interval-more {
+  margin-top: 0.4rem;
+  padding: 0.2rem 0;
+  background: none;
+  border: 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 550;
+}
+
+.timeline-detail .interval-more:hover {
+  background: none;
+  color: var(--text);
+}
+
+/* Everything before the four figures. */
+.interval-completions :is(th, td):nth-last-child(n + 5) {
+  text-align: left;
+}
+
+.interval-costliest td:nth-child(2) {
+  color: var(--muted);
+}
+
+.interval-completions td:last-child {
+  font-weight: 650;
+}
+
+.timeline-tip {
+  position: absolute;
+  inset: 0 auto auto 0;
+  z-index: 3;
+  display: grid;
+  width: max-content;
+  max-width: min(17rem, 100%);
+  padding: 0.45rem 0.6rem;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: 0 8px 24px -4px rgb(15 23 42 / 18%);
+  font-size: 0.76rem;
+  line-height: 1.4;
+  pointer-events: none;
+}
+
+.timeline-tip[hidden] {
+  display: none;
+}
+
+.timeline-tip b {
+  font-weight: 650;
+}
+
+@container timeline-detail (width <= 38rem) {
+  .interval-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .interval-bins {
+    gap: 1px;
+  }
+
+  .timeline-detail .interval-lane {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .timeline-detail-picker {
+    flex: 1 1 100%;
+  }
+
+  .timeline-detail-picker select {
+    flex: 1;
+  }
+
+  /* The time, conversation, reason and cost matter most. */
+  .interval-completions :is(th, td):nth-last-child(n + 2):nth-last-child(-n + 4) {
+    display: none;
+  }
+
+  .timeline-detail .interval-completions td:not(:first-child, :last-child) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (width <= 40rem) {
+  .timeline-detail-card {
+    padding-inline: 0.7rem;
+  }
+
+  .timeline-detail-head {
+    flex-wrap: wrap;
+  }
+
+  .timeline-detail-head strong {
+    flex: 1 0 100%;
+    order: -1;
+    padding: 0 0 0.2rem;
+  }
+}
+
+@media (pointer: coarse) {
+  .timeline-detail .timeline-detail-step {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+
+  .timeline-detail-picker select {
+    height: 2.75rem;
+  }
+
+  .timeline-detail .interval-more {
+    min-height: 2.75rem;
+  }
+}

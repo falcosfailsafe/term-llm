@@ -150,7 +150,7 @@ func TestClaudeBinResumeSendsOnlyNewUserTurns(t *testing.T) {
 // window.
 func TestClaudeBinResumeIgnoresRequestOnlyContext(t *testing.T) {
 	roster := func(status string) []core.Message {
-		return core.CodeModeRosterMessage([]core.CodeModeCellSummary{{CellID: "cell-1", Status: status}})
+		return []core.Message{core.DeveloperText(core.CodeModeRoster([]core.CodeModeCellSummary{{CellID: "cell-1", Status: status}}))}
 	}
 	h := newClaudeContinuationHarness(t, "session-roster")
 	transcript := []core.Message{core.SystemText("be helpful"), core.UserText("turn one")}

@@ -225,10 +225,14 @@ export function homeView(
           );
           if (!view.isConnected) return;
           chartSlot.replaceChildren(
-            timelineView(timeline, fetchTimeline, prefs, remember, [
-              planEstimatesView(api, context),
-              moneySettingsView(state, api, context),
-            ]),
+            timelineView(
+              timeline,
+              fetchTimeline,
+              (query, signal) => api.timelineInterval(query, signal),
+              prefs,
+              remember,
+              [planEstimatesView(api, context), moneySettingsView(state, api, context)],
+            ),
           );
         } catch (error) {
           if (signal.aborted || !view.isConnected) return;

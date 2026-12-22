@@ -1359,10 +1359,10 @@ filters. Use **×** to remove the last filter, or choose an earlier breadcrumb t
 go back. Changing the metric, time range, or split keeps the active filters.
 
 **Tokens** also splits usage into input, output, cache reads, and cache writes
-for the range and each group. Hover, tap, or focus a bar to see the top 20
-contributors for that hour or day. Expand the list for the rest; the total includes
-them all. The chart uses your browser timezone: Today starts at local midnight,
-and longer ranges use local calendar days. Currencies remain separate.
+for the range and each group. Hover over a bar to see its biggest contributors,
+or [click it](#explain-a-bar) to see what they paid for. The chart uses your
+browser timezone: Today starts at local midnight, and longer ranges use local
+calendar days. Currencies remain separate.
 
 The address bar reflects the metric, range, split, and currency. Reload or
 bookmark that URL to restore those preferences; opening bare `/_proxy/` restores
@@ -1439,8 +1439,8 @@ uses Interactions token counts to infer a price. Incomplete, ambiguous and
 unsupported responses get no estimate; old requests are not repriced.
 
 Subscription activity is valued at the API rate when a stored **API-equivalent
-estimate** is available. The Home Cost graph includes these estimates and shows
-the plan portion in each bar's breakdown. They do not count as actual spending
+estimate** is available. The Home Cost graph includes these estimates; click a
+bar to see which models they belong to. They do not count as actual spending
 or budget usage. Unsupported service
 tiers remain unpriced. Expand **Plan estimates at API rates** on Home for today
 and month-to-date totals, coverage, and **Price details**.
@@ -1466,6 +1466,44 @@ the latest 400 local days. Responses include `grain`, `history_start` (the first
 retained timestamp, or `null`), and the requested `from` and `to` for custom
 ranges. The custom prior window covers the same number of local dates immediately
 before `from` and is omitted without covering history.
+
+### Explain a bar
+
+Click a bar on **Home**, or focus it and press Enter, to see what happened in that
+hour, day, or week. Step to its neighbours with **‹** and **›**. When the chart is
+split by client or provider, the panel also lists the amount for each. It opens on
+the tab you used last, even after a reload.
+
+**Explain** covers one model at a time. Choose another under **Showing**.
+
+- **Where the money went** itemizes 5-minute and 1-hour cache writes, cache reads,
+  output, and input at the prices stored with each request. Amounts charged per
+  request have no such split and get a row of their own.
+- **How well the cache worked** shows the share of input read from cache, and any
+  *rewrites*: context that a conversation had already cached but had to write
+  again. They are grouped by the time since the conversation last used its cache,
+  which separates caches that expired from those that should still have been there.
+  **Added cost** is what writing that context cost beyond reading it from cache.
+- The chart below shows when the money was spent. The figures under it cover tool
+  calls, context size, and speed.
+
+**Trace** draws each conversation, costliest first, with one bar per completion.
+The taller the bar, the larger the context: pale purple was read from cache, light
+orange is new, and dark orange was written again. A thin line marks a gap of more
+than five minutes. Select a conversation to list its costliest completions.
+
+The proxy doesn't store conversation IDs. It infers conversations from how
+completions reuse each other's cache, so conversation and rewrite counts are
+estimates. This needs cache-write counts, which only the Anthropic Messages and
+Bedrock protocols report, and request records, which are kept for 30 days by
+default. **Explain** itemizes the cost without either.
+
+The `timeline/interval` endpoint returns the same details for one bucket of a
+timeline response. Pass the bucket's `start` and `end` unchanged, along with the
+response's `grain`, a `currency`, and the same client, provider, and model
+filters. Intervals with more than 160,000 requests return 422.
+
+### Request ledger
 
 The request ledger shows model, client, normalized total input/output, cache-read
 share, duration and price. If neither a served nor requested model is observed,

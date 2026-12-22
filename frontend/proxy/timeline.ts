@@ -1,4 +1,9 @@
-import type { ChartGroup, MoneyTimeline, TimelineSeries } from '../src/api/proxy-timeline';
+import type {
+  ChartGroup,
+  MoneyTimeline,
+  TimelineGrain,
+  TimelineSeries,
+} from '../src/api/proxy-timeline';
 import { button, el } from './dom';
 import { moneyAmount } from './home';
 import {
@@ -15,7 +20,7 @@ import { groupingLabels, periodLabels, timelineControls } from './timeline-contr
 import { scopeAction, scopeHint, scopeQuery, scopeRoots, type ScopeStep } from './timeline-drill';
 import { timelineScopeView } from './timeline-scope';
 import { defaultTimelinePrefs, type TimelinePrefs } from './timeline-prefs';
-import { timelineDetail, type DetailColumn } from './timeline-detail';
+import { timelineDetail, type IntervalLoad } from './timeline-detail';
 import { timelinePeek, type PeekRow } from './timeline-peek';
 import { isTimelineWarming, retryTimeline, timelineWork } from './timeline-retry';
 import { aggregateTokenMix, tokenMixText, tokenMixView } from './timeline-tokens';
@@ -62,6 +67,7 @@ function summarize<T>(
 export function timelineView(
   initial: MoneyTimeline,
   load: TimelineLoad,
+  loadInterval: IntervalLoad,
   prefs?: TimelinePrefs,
   onChange?: (prefs: TimelinePrefs) => void,
   details?: HTMLElement[],
@@ -145,9 +151,13 @@ export function timelineView(
   plot.className = 'timeline-plot';
   const peek = timelinePeek();
   plot.append(peek.view);
-  const detail = timelineDetail({
+  const detail = timelineDetail(loadInterval, settings.detail ?? 'explain', {
     dismiss: () => dismiss(true),
     step: (delta) => pin(pinned + delta),
+    chooseTab: (tab) => {
+      settings = { ...settings, detail: tab === 'trace' ? tab : undefined };
+      onChange?.({ ...settings });
+    },
   });
   const main = el('div', plot, detail.view);
   main.className = 'timeline-main';
@@ -227,6 +237,13 @@ export function timelineView(
     apply({ ...settings, group: 'model' }, { reload: true });
   }
 
+  function grain(): TimelineGrain {
+    return data.grain ?? (data.range === 'today' ? 'hour' : 'day');
+  }
+  /** The final interval is still in progress. */
+  function endsNow(): boolean {
+    return data.range !== 'custom' || data.to === dateISO(localDay(new Date(), data.timezone));
+  }
   function cost(series: TimelineSeries) {
     return series.costs.find((entry) => entry.currency === currency);
   }
@@ -316,17 +333,8 @@ export function timelineView(
     const sum = summarize(series, value, unknown, estimated);
     return sum.amount === undefined ? undefined : qualified(sum.amount, sum.unknown, sum.estimated);
   }
-  function hover(index: number) {
-    clearTimeout(leaveTimer);
-    hovered = index;
-    mark();
-    const bucket = data.buckets[index];
-    const target = bar(index);
-    if (!bucket || !target || phase !== 'ready') {
-      peek.hide();
-      return;
-    }
-    const rows: PeekRow[] = rankInterval(bucket.series).flatMap((row) => {
+  function intervalRows(series: TimelineSeries[]): PeekRow[] {
+    return rankInterval(series).flatMap((row) => {
       const amount = value(row);
       return amount !== undefined && amount > 0
         ? [
@@ -338,41 +346,26 @@ export function timelineView(
           ]
         : [];
     });
+  }
+  function hover(index: number) {
+    clearTimeout(leaveTimer);
+    hovered = index;
+    mark();
+    const bucket = data.buckets[index];
+    const target = bar(index);
+    if (!bucket || !target || phase !== 'ready') {
+      peek.hide();
+      return;
+    }
     const total =
       intervalTotal(bucket.series) ?? (bucket.series.length ? 'Not measured' : 'No activity');
-    peek.show(plot, target, intervalLabel(index), total, rows, colour);
+    peek.show(plot, target, intervalLabel(index), total, intervalRows(bucket.series), colour);
   }
   function unhover() {
     clearTimeout(leaveTimer);
     hovered = -1;
     mark();
     peek.hide();
-  }
-  function detailColumns(): DetailColumn[] {
-    return settings.metric === 'cost'
-      ? [
-          { label: 'Plan estimate' },
-          { label: 'Incomplete', warn: true },
-          { label: 'Plan requests' },
-        ]
-      : [{ label: 'Token mix' }, { label: 'Incomplete', warn: true }];
-  }
-  function detailRow(row: TimelineSeries) {
-    const amount = value(row);
-    const missing = unknown(row);
-    const plan = hasPlanEstimate(row) ? cost(row)?.plan_estimate_micros : undefined;
-    const count = (n: number) => (n ? n.toLocaleString() : undefined);
-    return {
-      series: row,
-      amount:
-        amount === undefined && settings.metric === 'cost' && row.plan && !missing
-          ? 'Plan activity'
-          : qualified(amount, missing, estimated(row)),
-      cells:
-        settings.metric === 'cost'
-          ? [plan === undefined ? undefined : format(plan), count(missing), count(row.plan)]
-          : [tokenMixText(aggregateTokenMix([row])), count(missing)],
-    };
   }
   function pin(index: number) {
     const bucket = data.buckets[index];
@@ -383,18 +376,26 @@ export function timelineView(
       detail.hide();
       return;
     }
+    // The tabs tell models apart, but not clients or providers.
+    const split = settings.group === 'client' || settings.group === 'provider';
     detail.show(
       {
         heading: target.getAttribute('aria-label') || bucket.label,
         total: intervalTotal(bucket.series),
-        nameLabel: groupingLabels[settings.group].replace(/^By (.)/, (_, first: string) =>
-          first.toUpperCase(),
-        ),
-        amountLabel: settings.metric === 'cost' ? 'Cost' : 'Tokens',
-        columns: detailColumns(),
-        rows: rankInterval(bucket.series).map(detailRow),
+        split: split ? intervalRows(bucket.series) : [],
         hasPrevious: index > 0,
         hasNext: index < data.buckets.length - 1,
+        timezone: data.timezone,
+        open: index === data.buckets.length - 1 && endsNow(),
+        query: bucket.series.length
+          ? {
+              start: bucket.start,
+              end: bucket.end,
+              grain: grain(),
+              currency,
+              scope: scopeQuery(steps),
+            }
+          : undefined,
       },
       colour,
     );
@@ -592,10 +593,9 @@ export function timelineView(
     }
     returnFocus = undefined;
 
-    const hourly = data.grain === 'hour' || (!data.grain && data.range === 'today');
-    const weekly = data.grain === 'week';
-    const finalToday =
-      data.range !== 'custom' || data.to === dateISO(localDay(new Date(), data.timezone));
+    const hourly = grain() === 'hour';
+    const weekly = grain() === 'week';
+    const finalToday = endsNow();
     const date = new Intl.DateTimeFormat(undefined, {
       day: 'numeric',
       month: 'short',
@@ -641,7 +641,7 @@ export function timelineView(
           ? currencyTick.format(amount / 1_000_000)
           : compactNumber.format(amount),
       ariaLabel: `${settings.metric === 'cost' ? `${currency} cost` : 'Tokens'} over time · ${data.timezone}`,
-      bucketLabel: (start) => date.format(new Date(start)),
+      bucketLabel: (start) => `${weekly ? 'Week of ' : ''}${date.format(new Date(start))}`,
       axisLabel: (bucket, final) => {
         if (final && hourly && finalToday) return { text: 'Now', current: true };
         const label = axis.format(new Date(bucket.start));
@@ -702,6 +702,7 @@ export function timelineView(
     warming = false;
     pinned = -1;
     hovered = -1;
+    detail.forget();
     view.setAttribute('aria-busy', 'true');
     draw();
     try {
@@ -762,7 +763,7 @@ export function timelineView(
     steps = [];
     returnFocus = undefined;
     renderScope(false);
-    apply({ ...defaults }, { reload: hadScope, retry: true });
+    apply({ ...defaults, detail: settings.detail }, { reload: hadScope, retry: true });
   }
   draw();
   queueMicrotask(() => {

@@ -397,10 +397,13 @@ func (s *Service) moneySummary(ctx context.Context, now time.Time) (MoneySummary
 
 // moneyAPI is called only after existing administrator session/Origin/CSRF checks.
 func (s *Service) moneyAPI(w http.ResponseWriter, r *http.Request, path string) bool {
-	if path == "timeline" {
+	if path == "timeline" || path == "timeline/interval" {
 		if r.Method != http.MethodGet {
 			fail(w, 405, "Method not allowed")
 			return true
+		}
+		if path == "timeline/interval" {
+			return s.timelineIntervalAPI(w, r)
 		}
 		return s.timelineAPI(w, r)
 	}

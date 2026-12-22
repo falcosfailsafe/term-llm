@@ -10,7 +10,13 @@ afterEach(() => {
 it('keeps a bookmark self-contained without adding history entries or losing navigation state', () => {
   window.history.replaceState({ proxyNavigationIndex: 4 }, '', '/_proxy/?other=keep#chart');
   const length = window.history.length;
-  const prefs = { metric: 'tokens', group: 'client', range: 'today', currency: 'AUD' } as const;
+  const prefs = {
+    metric: 'tokens',
+    group: 'client',
+    range: 'today',
+    currency: 'AUD',
+    detail: 'trace',
+  } as const;
   writeTimelinePrefs(prefs);
   expect(window.history.length).toBe(length);
   expect(window.history.state).toEqual({ proxyNavigationIndex: 4 });
@@ -38,7 +44,11 @@ it('validates URL filters and still restores from the URL when storage is unavai
   vi.spyOn(window, 'localStorage', 'get').mockImplementation(() => {
     throw new Error('disabled');
   });
-  window.history.replaceState(null, '', '/_proxy/?group=wrong&range=6m&metric=counts&currency=123');
+  window.history.replaceState(
+    null,
+    '',
+    '/_proxy/?group=wrong&range=6m&metric=counts&currency=123&detail=explain',
+  );
   expect(readTimelinePrefs()).toEqual(defaultTimelinePrefs);
   window.history.replaceState(null, '', '/_proxy/');
   expect(readTimelinePrefs()).toEqual(defaultTimelinePrefs);

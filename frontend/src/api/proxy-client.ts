@@ -1,8 +1,10 @@
 import type {
   ChartRange,
   ChartGroup,
+  IntervalQuery,
   MoneyTimeline,
   TimelineDates,
+  TimelineInterval,
   TimelineScope,
 } from './proxy-timeline';
 import type {
@@ -869,6 +871,13 @@ interface CuratedAPIError {
   path?: string;
 }
 
+function setScope(params: URLSearchParams, scope?: TimelineScope): void {
+  for (const group of ['client', 'provider', 'model'] as const) {
+    const key = scope?.[group];
+    if (key !== undefined) params.set(`scope_${group}`, key);
+  }
+}
+
 // Only these status codes carry the backend's curated, credential-safe JSON errors.
 // Bound both the read and display; never display HTML, arbitrary text or other statuses.
 async function curatedError(response: Response): Promise<CuratedAPIError | undefined> {
@@ -1321,11 +1330,15 @@ export class ProxyClient {
       if (dates.grain) params.set('grain', dates.grain);
     }
     if (timezone) params.set('timezone', timezone);
-    for (const group of ['client', 'provider', 'model'] as const) {
-      const key = scope?.[group];
-      if (key !== undefined) params.set(`scope_${group}`, key);
-    }
+    setScope(params, scope);
     return this.request(`timeline?${params.toString()}`, 'GET', undefined, false, true, signal);
+  }
+  timelineInterval(query: IntervalQuery, signal?: AbortSignal): Promise<TimelineInterval> {
+    const { scope, ...interval } = query;
+    const params = new URLSearchParams(interval);
+    setScope(params, scope);
+    const path = `timeline/interval?${params.toString()}`;
+    return this.request(path, 'GET', undefined, false, true, signal);
   }
   summary(): Promise<MoneySummary> {
     return this.request('summary');

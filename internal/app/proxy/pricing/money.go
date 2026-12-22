@@ -149,7 +149,7 @@ func CalculateMoney(in MoneyInput, rates []MoneyRate) Money {
 		if r.Provider != in.Provider || r.Model != in.Model || r.Tier != in.Tier {
 			continue
 		}
-		n, ok := moneyTokenCost(in, r)
+		n, ok := TokenCost(in, r)
 		if !ok {
 			m.Reason = "Usage or cache pricing is incomplete or out of range."
 			return m
@@ -198,7 +198,9 @@ func cacheWriteCaveat(in MoneyInput, r MoneyRate) string {
 	return ""
 }
 
-func moneyTokenCost(in MoneyInput, r MoneyRate) (int64, bool) {
+// TokenCost prices every token count on one card, rounded up once to a whole
+// micro. It reports false when a needed count, split or price is unavailable.
+func TokenCost(in MoneyInput, r MoneyRate) (int64, bool) {
 	total := new(big.Int)
 	shortWrites, longWrites := in.CacheWriteTokens, int64(0)
 	if in.CacheWrite1hTokens != nil && r.CacheWrite1h != nil {

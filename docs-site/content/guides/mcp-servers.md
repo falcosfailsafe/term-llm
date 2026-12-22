@@ -472,6 +472,8 @@ Only use trusted `mcp.json` files: `$(...)` executes shell commands with your us
 
 term-llm keeps small MCP catalogues simple and eagerly sends all schemas. When the complete authorised MCP catalogue exceeds 24 tools, it defers the long tail and lets the model search for the few schemas needed for the task.
 
+The model gets a list of the servers it can search with your first message, and an updated one only when a server is added or removed. Earlier lists stay where they were sent: moving or editing one would make the provider reprocess the conversation after it instead of reading it from the prompt cache.
+
 Configure the policy in the main `config.yaml`:
 
 ```yaml

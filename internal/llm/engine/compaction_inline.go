@@ -115,7 +115,7 @@ func (c *runCompactionController) compactInline(messages []core.Message) (*Compa
 	var projected core.Request
 	if c.cachedTurn {
 		// Only the schemas actually sent were remembered, not the host placeholders.
-		cue := req.ToolChoice.Mode != core.ToolChoiceNone && hasToolNamed(req.Tools, core.SessionSearchToolName) &&
+		cue := hasToolNamed(req.Tools, core.SessionSearchToolName) &&
 			slices.ContainsFunc(req.Tools, func(s core.ToolSpec) bool {
 				return s.Name == core.SessionReadToolName && recallReadHasToolsView(s)
 			})

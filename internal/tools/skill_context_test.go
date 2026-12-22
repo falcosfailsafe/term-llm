@@ -13,6 +13,7 @@ import (
 	"github.com/term-llm/term-llm/internal/llm/engine"
 	"github.com/term-llm/term-llm/internal/llm/mockprovider"
 	"github.com/term-llm/term-llm/internal/skills"
+	"github.com/term-llm/term-llm/internal/testutil"
 )
 
 const inlineSkillManifest = `---
@@ -282,5 +283,91 @@ func TestInlineSkillLaterAlphabeticalSkillPreservesDeliveredPrefix(t *testing.T)
 	third := inlineContext(t, tool, "one", history)
 	if !reflect.DeepEqual(third[:len(second)], second) {
 		t.Fatal("multiple cached skills moved on the next request")
+	}
+}
+
+func contextTexts(messages []core.Message) []string {
+	var texts []string
+	for _, message := range messages {
+		texts = append(texts, string(message.Role)+": "+core.MessageText(message)+core.CollectToolResultText(message.Parts))
+	}
+	return texts
+}
+
+func TestInlineSkillSurvivesRestart(t *testing.T) {
+	registry := toolTestSkillRegistry(t, map[string]string{"computer-use": inlineSkillManifest})
+	records, admissions := &testutil.SessionRecords{}, 0
+	var tool *ActivateSkillTool
+	restart := func() {
+		tool = NewActivateSkillTool(registry, nil)
+		tool.SetSessionRecords(func() core.SessionRecords { return core.SessionRecords{Store: records} })
+		tool.SetOnCodeModuleActivated(func(*skills.Activation) error { admissions++; return nil })
+	}
+	restart()
+	history := []core.Message{core.SystemText("system"), core.UserText("Hello."), core.AssistantText("Hi."), core.UserText("Use /computer-use.")}
+	sent := inlineContext(t, tool, "one", history)
+	next := func(text string, wantAdmissions int) {
+		t.Helper()
+		history = append(history, core.AssistantText("Done."), core.UserText(text))
+		got := inlineContext(t, tool, "one", history)
+		if inlineBodyCount(got) != 1 || len(got) != len(sent)+2 || !reflect.DeepEqual(got[:len(sent)], sent) {
+			t.Fatalf("%q changed messages already sent:\n before %q\n after  %q", text, contextTexts(sent), contextTexts(got))
+		}
+		if admissions != wantAdmissions {
+			t.Fatalf("%q: activated %d times, want %d", text, admissions, wantAdmissions)
+		}
+		sent = got
+	}
+	next("Continue.", 1)
+	restart()
+	next("Still there?", 1) // The instructions stay, but only a mention activates what they need.
+	next("Use /computer-use again.", 2)
+	tool.ResetSessionState("one")
+	next("After an undo.", 2)
+
+	restart()
+	compacted := []core.Message{core.SystemText("system"), core.UserText("Summary."), core.UserText("Continue.")}
+	if got := inlineContext(t, tool, "one", compacted); !reflect.DeepEqual(got, compacted) {
+		t.Fatalf("restored instructions the compacted conversation doesn't have: %q", contextTexts(got))
+	}
+	if got := inlineContext(t, tool, "two", history[:4]); inlineBodyCount(got) != 1 || admissions != 3 {
+		t.Fatalf("another session used this one's instructions: activated %d times", admissions)
+	}
+}
+
+// The transcript has what activate_skill returned, unless that was shortened.
+func TestSkillActivationKeepsSentMessages(t *testing.T) {
+	for _, tc := range []struct {
+		name, first string
+		shorten     bool
+		want        int
+	}{
+		{name: "complete result", first: "Hello.", want: 1},
+		{name: "complete result after a mention", first: "Use /computer-use.", want: 2},
+		{name: "shortened result", first: "Hello.", shorten: true, want: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tool := inlineSkillTool(t)
+			tool.SetOnCodeModuleActivated(func(*skills.Activation) error { return nil })
+			history := []core.Message{core.SystemText("system"), core.UserText(tc.first)}
+			sent := inlineContext(t, tool, "one", history)
+			out, err := tool.Execute(core.ContextWithSessionID(context.Background(), "one"), json.RawMessage(`{"name":"computer-use"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.shorten {
+				out.Content = out.Content[:20]
+			}
+			result := core.ToolResultMessage("activation", ActivateSkillToolName, out.Content, nil)
+			sent, history = append(sent, result), append(history, result)
+			for _, text := range []string{"Continue.", "And again."} {
+				history = append(history, core.UserText(text))
+				got := inlineContext(t, tool, "one", history)
+				if !reflect.DeepEqual(got[:len(sent)], sent) || inlineBodyCount(got) != tc.want {
+					t.Fatalf("%q: want %d copies of the instructions and the messages already sent:\n before %q\n after  %q", text, tc.want, contextTexts(sent), contextTexts(got))
+				}
+				sent = got
+			}
+		})
 	}
 }
