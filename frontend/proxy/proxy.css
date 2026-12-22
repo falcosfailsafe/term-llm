@@ -1753,6 +1753,24 @@ button.client-toggle:hover {
   margin: 0;
 }
 
+.route-form-spending .route-form-grid,
+.route-form-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 0.65rem;
+  align-items: start;
+}
+
+.route-form-spending-note {
+  margin: 0 0 0.5rem;
+  color: var(--warn);
+  font-size: 0.8rem;
+}
+
+.route-form-spending-note:empty {
+  display: none;
+}
+
 /* Client defaults: a one-line summary whose editor floats under Edit. */
 .defaults-strip {
   position: relative;
@@ -2685,6 +2703,8 @@ form > button + button {
   .filters,
   .header-substitution,
   .route-form-grid,
+  .route-form-spending .route-form-grid,
+  .route-form-pair,
   .subpath-rule {
     grid-template-columns: 1fr;
   }

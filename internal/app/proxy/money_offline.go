@@ -74,7 +74,7 @@ func finishTokenMoney(in MoneyInput, observed *ObservedUsage, rates []MoneyRate,
 		money.Reason = "Cache-write TTL is not reported; no matching dated write price can be selected."
 		return money
 	}
-	selected := price.Base
+	selected := price.BaseAt(in.At)
 	if price.LongContext != nil {
 		total, ok := pricing.TotalInput(in)
 		if !ok {

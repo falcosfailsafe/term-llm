@@ -33,6 +33,8 @@ type Preset struct {
 	// NamedEmbedding presets take any provider name and need the model that
 	// clients should use, since clients select them as embed.provider.
 	NamedEmbedding bool `json:"named_embedding,omitempty"`
+	// SetsModel presets let the proxy choose the model for every client.
+	SetsModel bool `json:"sets_model,omitempty"`
 }
 
 type PresetRule struct {
@@ -86,7 +88,7 @@ func NewPresets(profiles []proxyprofile.Profile, accountKind, native func(string
 		case "grok-bin", "opencode-go-messages", "opencode-go-gemini":
 			continue
 		}
-		preset := Preset{ID: p.ID, Label: p.Label, Upstream: p.Upstream, Auth: Auth{Header: p.Header, Prefix: p.Prefix}, Note: Notes[p.ID], Billing: p.Billing, WebSocket: p.WebSocket, AccountKind: p.Account, Family: p.Family, Allow: slices.Clone(p.Allow), NamedEmbedding: p.EmbedProvider != ""}
+		preset := Preset{ID: p.ID, Label: p.Label, Upstream: p.Upstream, Auth: Auth{Header: p.Header, Prefix: p.Prefix}, Note: Notes[p.ID], Billing: p.Billing, WebSocket: p.WebSocket, AccountKind: p.Account, Family: p.Family, Allow: slices.Clone(p.Allow), NamedEmbedding: p.EmbedProvider != "", SetsModel: p.ModelPath != ""}
 		if p.ID == "opencode-go" {
 			preset.Upstream, preset.Auth = "", Auth{}
 			preset.Rules = []PresetRule{

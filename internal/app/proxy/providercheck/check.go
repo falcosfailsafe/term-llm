@@ -101,6 +101,14 @@ func (p Probe) WithClient(client *proxyprofile.ClientProviderConfig) Probe {
 	return p
 }
 
+// WithRouteModel tests a classifier with the model its route sets, if any.
+func (p Probe) WithRouteModel(model string) Probe {
+	if p.Kind == KindClassification && model != "" {
+		p.model = model
+	}
+	return p
+}
+
 // Result is the whole browser-visible outcome. It never carries upstream
 // bodies, headers, user input, raw errors or credentials.
 type Result struct {

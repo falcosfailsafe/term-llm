@@ -9,6 +9,15 @@ const billingLabels: Record<ProxyBilling, string> = {
   unspecified: 'Not specified',
 };
 
+/** Why requests on a route get no price, or '' when nothing is missing. */
+export function spendingGap(billing: ProxyBilling | undefined, usage: string | undefined): string {
+  const measured = usage === 'auto';
+  if (!measured && (billing === 'pay_as_you_go' || billing === 'plan'))
+    return 'No prices: usage measurement is off.';
+  if (measured && (!billing || billing === 'unspecified')) return 'No prices: billing is not set.';
+  return '';
+}
+
 function displayEndpoint(value: string): string {
   try {
     const url = new URL(value);
@@ -105,7 +114,11 @@ export function routeSummary(route: ProxyRoute & { serves?: string[] }, state: P
   if (route.account) upstream.push(el('div', `Account ${route.account}`));
   if (!upstream.length) upstream.push(el('span', 'None'));
   facts.append(...fact('Upstream auth', ...upstream));
-  facts.append(...fact('Billing', billingLabels[route.billing || 'unspecified']));
+  if (route.model) facts.append(...fact('Model', route.model, note('used for every client')));
+  const gap = spendingGap(route.billing, route.usage);
+  facts.append(
+    ...fact('Billing', billingLabels[route.billing || 'unspecified'], ...(gap ? [note(gap)] : [])),
+  );
   if (!rules.length && route.allow?.length)
     facts.append(...fact('Allowed requests', ...allowDetails(route.allow)));
   if (route.serves?.length) {

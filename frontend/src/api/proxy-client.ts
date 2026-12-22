@@ -67,6 +67,8 @@ export interface ProxyRoute {
   name: string;
   local_prefix: string;
   upstream: string;
+  /** Replaces, or fills in, the model that clients send. */
+  model?: string;
   enabled: boolean;
   allow_insecure_http: boolean;
   caller_auth: ProxyAuth;
@@ -177,6 +179,8 @@ export interface ProxyPreset {
   companions?: string[];
   /** Takes any provider name and needs the embedding model clients should use. */
   named_embedding?: boolean;
+  /** The proxy can set the model for every client of this route. */
+  sets_model?: boolean;
 }
 export interface ProxyAccount {
   name: string;

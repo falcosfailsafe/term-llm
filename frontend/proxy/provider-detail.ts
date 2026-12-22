@@ -271,7 +271,7 @@ export function providerDetail(group: ProviderGroup, deps: ProviderDetailDeps): 
       panel.append(form);
       editor.current = { owner: panel, form };
       const target = focusAccount ? form.querySelector<HTMLSelectElement>('select') : undefined;
-      (target ?? form.querySelector('input'))?.focus();
+      (target ?? form.querySelector<HTMLElement>('input, select'))?.focus();
     };
     const editButton = button('Edit', () => edit());
     editButton.setAttribute('aria-label', `Edit ${route.name}`);

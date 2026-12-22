@@ -32,7 +32,8 @@ type MoneyInput struct {
 	InputTokens, OutputTokens, CacheReadTokens, CacheWriteTokens int64
 	CacheWrite1hTokens                                           *int64 // part of CacheWriteTokens; nil when the split is unknown
 	Charge                                                       *MoneyCharge
-	RefusedBeforeDispatch                                        bool // not an inferred zero from an HTTP error
+	RefusedBeforeDispatch                                        bool      // not an inferred zero from an HTTP error
+	At                                                           time.Time // request start; selects dated introductory rates
 }
 type MoneyCharge struct {
 	AmountMicros           int64

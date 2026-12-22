@@ -465,7 +465,7 @@ func TestClassifierProbesAllThreeBackends(t *testing.T) {
 				if err := json.Unmarshal(body, &wire); err != nil {
 					t.Fatalf("decode typesafe wire: %v", err)
 				}
-				if wire.Model != "jev-latest" || wire.State != wantInput {
+				if wire.Model != config.DefaultTypeSafeModel || wire.State != wantInput {
 					t.Errorf("typesafe model=%q state=%q", wire.Model, wire.State)
 				}
 				q := wire.Questions["category"]

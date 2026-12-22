@@ -2781,8 +2781,8 @@ test('Providers group ChatGPT routes under one OAuth account and keep OpenAI rou
   await expect(connection.locator('.route-access')).toHaveCount(0);
   await expect(connection).not.toContainText(/jarvis|forge/);
   await expect(routeFact(connection, /^Billing$/)).toHaveText([
-    'Subscription',
-    'Subscription',
+    'SubscriptionNo prices: usage measurement is off.',
+    'SubscriptionNo prices: usage measurement is off.',
     'Not specified',
   ]);
   await providerTab(chatgpt, 'settings').click();
@@ -2830,7 +2830,9 @@ test('Providers group ChatGPT routes under one OAuth account and keep OpenAI rou
   await expect(
     openaiConnection.getByRole('button', { name: 'Configure API key', exact: true }),
   ).toBeVisible();
-  await expect(routeFact(openaiConnection, /^Billing$/)).toHaveText('Pay as you go');
+  await expect(routeFact(openaiConnection, /^Billing$/)).toHaveText(
+    'Pay as you goNo prices: usage measurement is off.',
+  );
   await providerTab(openai, 'settings').click();
   await expect(
     openai.getByRole('button', { name: 'Delete provider openai', exact: true }),

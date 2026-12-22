@@ -3,6 +3,8 @@ package providerplan
 import (
 	"fmt"
 	"maps"
+	"net/http"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -186,6 +188,15 @@ func validateNamedEmbeddingProvider(p Provider, routes []Route) error {
 	return p.Client.Validate()
 }
 
+// SetsModel reports whether the route's model applies to this request, whose
+// JSON body names the model. path is relative to the upstream root.
+func (r Route) SetsModel(method, path string) bool {
+	profile, _ := proxyprofile.ByID(r.Profile)
+	return r.Model != "" && method == http.MethodPost && path == profile.ModelPath
+}
+
+var modelID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$`)
+
 // ValidatePolicy checks syntax only: account existence and origin scope are
 // validated by the trusted account integration before activation/dispatch.
 func ValidatePolicy(r *Route) error {
@@ -197,6 +208,14 @@ func ValidatePolicy(r *Route) error {
 	}
 	if r.Usage != "" && r.Usage != "off" && r.Usage != "auto" {
 		return fmt.Errorf("usage must be off or auto")
+	}
+	if r.Model != "" {
+		if profile, _ := proxyprofile.ByID(r.Profile); profile.ModelPath == "" {
+			return fmt.Errorf("model is only supported on TypeSafe and OpenAI Decisions routes")
+		}
+		if !modelID.MatchString(r.Model) {
+			return fmt.Errorf("model must be a model ID of up to 128 letters, numbers and . _ : / @ -")
+		}
 	}
 	if len(r.Allow) > 128 {
 		return fmt.Errorf("at most 128 allow rules")

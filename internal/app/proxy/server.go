@@ -427,6 +427,12 @@ func (s *Service) forward(w http.ResponseWriter, r *http.Request) {
 		s.finishRefusal(w, ar, &rec, started, 403, "denied", "route policy denied request")
 		return
 	}
+	if ar.SetsModel(r.Method, "/"+path) {
+		if status, message := forwardhttp.OverrideModel(w, r, ar.Model, s.opts.MaxBody, started.Add(s.opts.RequestTimeout)); status != 0 {
+			s.finishRefusal(w, ar, &rec, started, status, "denied", message)
+			return
+		}
+	}
 	s.dispatch(w, r, ar, path, values, &rec, snap, started)
 }
 

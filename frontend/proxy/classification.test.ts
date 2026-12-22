@@ -24,6 +24,7 @@ const presets: ProxyPreset[] = [
     usage: 'off',
     allow: ['POST =/v1/systemone', 'GET =/v1/models'],
     note: "Use this route's local prefix as the classifier base URL, without adding /v1.",
+    sets_model: true,
   },
   {
     family: 'classification',
@@ -251,11 +252,28 @@ it('keeps exact allow entries in the editor and saves them unchanged', async () 
   fireEvent.click(getByRole(root, 'button', { name: 'Edit typesafe' }));
   const allow = getByLabelText(root, 'Allowed requests');
   expect(allow).toHaveValue('POST =/v1/systemone\nGET =/v1/models');
-  expect(allow).toHaveAccessibleDescription(/METHOD =\/path matches only that exact path/);
+  expect(allow).toHaveAccessibleDescription(/METHOD =\/exact/);
   fireEvent.input(allow, { target: { value: 'POST =/v1/systemone' } });
   fireEvent.click(getByRole(root, 'button', { name: 'Save route' }));
   await waitFor(() => expect(config).toHaveBeenCalledOnce());
   expect(config.mock.calls[0][1][0].allow).toEqual(['POST =/v1/systemone']);
+});
+
+it('sets one model for every client, and clears it again', async () => {
+  const { root, config } = setup(fixtureState());
+  openProvider(root, 'typesafe', 'connection');
+  fireEvent.click(getByRole(root, 'button', { name: 'Edit typesafe' }));
+  const model = getByLabelText(root, 'Model');
+  expect(model).toHaveValue('');
+  expect(model).toHaveAccessibleDescription(/Blank lets clients choose/);
+  fireEvent.input(model, { target: { value: ' jev-1.16.0 ' } });
+  fireEvent.click(getByRole(root, 'button', { name: 'Save route' }));
+  await waitFor(() => expect(config).toHaveBeenCalledOnce());
+  expect(config.mock.calls[0][1][0].model).toBe('jev-1.16.0');
+  fireEvent.input(model, { target: { value: '' } });
+  fireEvent.click(getByRole(root, 'button', { name: 'Save route' }));
+  await waitFor(() => expect(config).toHaveBeenCalledTimes(2));
+  expect(config.mock.calls[1][1][0].model).toBeUndefined();
 });
 
 it('labels exact and prefix allow rules distinctly', () => {

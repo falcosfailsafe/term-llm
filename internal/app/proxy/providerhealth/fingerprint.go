@@ -40,6 +40,7 @@ type RouteFingerprintInput struct {
 	Profile      string
 	Account      string
 	Redirects    string
+	Model        string
 	WebSocket    bool
 	Allow        []string
 	ClientValues []string
@@ -55,6 +56,9 @@ func RouteFingerprint(in RouteFingerprintInput) string {
 	writeField(h, "profile", in.Profile)
 	writeField(h, "account", in.Account)
 	writeField(h, "redirects", in.Redirects)
+	if in.Model != "" { // Keep digests stored before this field valid.
+		writeField(h, "model", in.Model)
+	}
 	writeField(h, "websocket", fmt.Sprint(in.WebSocket))
 	writeSortedStrings(h, "allow", in.Allow)
 	writeSortedStrings(h, "client_values", in.ClientValues)

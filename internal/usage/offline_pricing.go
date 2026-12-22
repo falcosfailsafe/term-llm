@@ -1,6 +1,9 @@
 package usage
 
-import "math"
+import (
+	"math"
+	"time"
+)
 
 // OfflineTokenPrices are integer currency micros per million tokens, converted
 // from the canonical bundled catalog. They are rates, not a request charge.
@@ -18,6 +21,18 @@ type OfflinePricing struct {
 	LongContext            *OfflineTokenPrices
 	LongContextThreshold   int64
 	CacheWriteTTL          string
+	// Intro replaces Base for requests started before IntroEnds.
+	Intro     *OfflineTokenPrices
+	IntroEnds time.Time
+}
+
+// BaseAt returns the ordinary rates in force at a request's start. An unknown
+// (zero) time gets the standard rate, never the discount.
+func (p OfflinePricing) BaseAt(at time.Time) OfflineTokenPrices {
+	if p.Intro != nil && !at.IsZero() && at.Before(p.IntroEnds) {
+		return *p.Intro
+	}
+	return p.Base
 }
 
 // OneHourCacheWrite returns the one-hour write price that goes with rates. Only
@@ -34,10 +49,18 @@ func LookupOfflinePricing(provider, model string) (OfflinePricing, bool) {
 	var result OfflinePricing
 	switch provider {
 	case "typesafe":
-		if model != "jev-1.13.0" && model != "jev-1.14.0" {
-			return result, false
+		result = OfflinePricing{Currency: "USD", Source: "Bundled TypeSafe list pricing (docs.typesafe.ai/models)", Base: OfflineTokenPrices{Input: 42_000}}
+		switch model {
+		case "jev-1.13.0", "jev-1.14.0":
+			result.AsOf = "2026-11-22"
+		case "jev-1.16.0":
+			result.AsOf = "2026-12-22"
+			result.Intro = &OfflineTokenPrices{Input: 21_000}
+			result.IntroEnds = time.Date(2027, time.January, 1, 0, 0, 0, 0, time.UTC)
+		default:
+			return OfflinePricing{}, false
 		}
-		return OfflinePricing{Currency: "USD", Source: "Bundled TypeSafe list pricing (docs.typesafe.ai/models)", AsOf: "2026-11-22", Base: OfflineTokenPrices{Input: 42_000}}, true
+		return result, true
 	case "openai":
 		switch model {
 		case "gpt-6.3-astra":

@@ -5,6 +5,7 @@ import { isStructuredSecret, secretForm } from './security';
 import { presetUpstreamHint } from './route-presets';
 import { companionRouteName } from './route-companions';
 import type { ProviderGroup } from './provider-groups';
+import { spendingGap } from './route-summary';
 import { requireProviderName, slugPattern } from './provider-name';
 import {
   ProxyAPIError,
@@ -95,6 +96,7 @@ export function routeForm(
   name.required = true;
   name.readOnly = !!route;
   name.pattern = slugPattern;
+  name.title = 'Letters, numbers, - or _';
   name.maxLength = 64;
   const local = input(initial.local_prefix);
   local.required = true;
@@ -112,6 +114,9 @@ export function routeForm(
   const prefix = input(initial.caller_auth.prefix);
   const allow = allowInput(route?.allow ?? defaults?.allow);
   const requestID = input(route?.request_id_header);
+  const model = input(route?.model);
+  model.spellcheck = false;
+  const setsModel = !!(preset?.sets_model || route?.model);
   const billing = select(
     [
       ['unspecified', 'Not specified'],
@@ -170,10 +175,7 @@ export function routeForm(
   const rulesBlock = el('fieldset', el('legend', 'Subpath rules'));
   rulesBlock.className = 'route-rules';
   if (rulesMode) {
-    ruleEditors.append(
-      el('summary', 'Edit subpath rules'),
-      el('small', 'Each subpath forwards to its own upstream base URL.'),
-    );
+    ruleEditors.append(el('summary', 'Edit subpath rules'));
     initialRules.forEach((rule, index) => {
       const path = input(rule.path_prefix);
       path.required = true;
@@ -183,7 +185,7 @@ export function routeForm(
       const node = el(
         'fieldset',
         el('legend', `Subpath rule ${index + 1}`),
-        field('Subpath', path, 'For example /messages/. Must start and end with /.'),
+        field('Subpath', path, 'Starts and ends with /.'),
         field('Upstream base URL', ruleUpstream),
         allowField(ruleAllow),
       );
@@ -210,41 +212,27 @@ export function routeForm(
   protocolDetails.className = 'route-protocol-details';
   // Inside Manage, avoid nested disclosures: render route fields directly.
   const embedded = !!route || !!provider;
-  const advancedContent = [
-    el(
-      'p',
-      'Names use letters, numbers, - or _. Local prefixes must be unique non-root paths ending in /. Upstream URLs cannot include credentials, a query or a fragment.',
-    ),
-    el(
-      'p',
-      'Billing categorizes future records only; it does not change provider charges, guarantee included usage or set a spending limit. Home price cards match the route name.',
-    ),
-    websocket[0],
-    field(
-      'Usage measurement',
-      usage,
-      'Automatic reads reported token counts and model names from uncompressed responses for spending estimates; no content is stored by usage measurement.',
-    ),
-    field('Upstream request ID header (optional)', requestID),
-  ];
   const advanced: HTMLElement = embedded
-    ? el('div', el('h4', 'Advanced settings'), ...advancedContent)
-    : disclosure('Advanced', ...advancedContent);
+    ? el('div', el('h4', 'Advanced settings'))
+    : disclosure('Advanced');
   if (embedded) advanced.className = 'route-form-advanced';
-  if (!rulesMode)
-    advanced.append(
-      allowField(allow),
-      field('Local client authentication header', header),
-      field(
-        'Local client authentication prefix',
-        prefix,
-        'Include the trailing space, e.g. "Bearer ". Authenticates proxy clients only.',
-      ),
-    );
-  const coreGrid = el(
-    'div',
-    field('Name', name, route ? 'To change this, rename the provider under Settings.' : ''),
-  );
+  // Neither setting yields a price alone, so they always sit side by side.
+  const spendingGrid = el('div', field('Billing', billing), field('Usage measurement', usage));
+  spendingGrid.className = 'route-form-grid';
+  const spendingNote = el('p');
+  spendingNote.className = 'route-form-spending-note';
+  spendingNote.setAttribute('aria-live', 'polite');
+  const spending = el('div', spendingGrid, spendingNote);
+  spending.className = 'route-form-spending';
+  const updateSpending = () => {
+    spendingNote.textContent = spendingGap(billing.value as ProxyBilling, usage.value);
+  };
+  billing.addEventListener('change', updateSpending);
+  usage.addEventListener('change', updateSpending);
+  updateSpending();
+  const coreGrid = el('div');
+  // Saved names change only under Settings, and the heading already shows it.
+  if (!route) coreGrid.append(field('Name', name));
   coreGrid.className = 'route-form-grid';
   const technical = preset ? advanced : coreGrid;
   technical.append(field('Local prefix', local));
@@ -252,7 +240,6 @@ export function routeForm(
     technical.append(
       field('Upstream base URL', upstream, preset ? presetUpstreamHint(preset) : ''),
     );
-  technical.append(field('Billing', billing));
   if (needsAccount) {
     const accountField = field(
       'Trusted account',
@@ -274,12 +261,29 @@ export function routeForm(
       );
     (route ? advanced : coreGrid).append(accountField);
   }
-  form.append(coreGrid);
+  if (coreGrid.childElementCount) form.append(coreGrid);
   const credentials = el('div');
   form.append(credentials);
+  if (setsModel)
+    form.append(field('Model', model, 'Used for every client. Blank lets clients choose.'));
+  // A new preset route already has suitable defaults; keep them out of the way.
+  if (preset && !route) advanced.append(spending);
+  else form.append(spending);
   if (rulesMode) technical.append(rulesBlock);
   (preset ? advanced : form).append(httpLabel);
-  if (route) advanced.append(enabledLabel);
+  if (!rulesMode) {
+    const clientAuth = el(
+      'div',
+      field('Local client authentication header', header),
+      field(
+        'Local client authentication prefix',
+        prefix,
+        'Include any trailing space, e.g. "Bearer ".',
+      ),
+    );
+    clientAuth.className = 'route-form-pair';
+    advanced.append(allowField(allow), clientAuth);
+  }
   if (preset && !rulesMode && !upstream.value && advanced instanceof HTMLDetailsElement)
     advanced.open = true;
   // Native validation must be able to report errors even on controls inside
@@ -306,7 +310,8 @@ export function routeForm(
       ),
       protocolDetails,
     );
-  if (preset?.note) advanced.append(el('p', preset.note));
+  // Preset notes are setup guidance, not something to reread on every edit.
+  if (preset?.note && !route) advanced.append(el('p', preset.note));
   const substitutions = el('div');
   const headerControls = el('div');
   const preview = el('p');
@@ -366,7 +371,7 @@ export function routeForm(
     const keyBlock = el(
       'fieldset',
       el('legend', 'Upstream key'),
-      field('Secret name', sharedSecretSelect, 'Select an existing key or add one.'),
+      field('Secret name', sharedSecretSelect),
       sharedSecretWarning,
       addKey,
     );
@@ -517,7 +522,7 @@ export function routeForm(
     const prefixField = field(
       'Secret prefix',
       secretPrefix,
-      'For example "Bearer " (with a trailing space).',
+      'Include any trailing space, e.g. "Bearer ".',
     );
     const warning = el('p');
     warning.className = 'warning';
@@ -545,7 +550,6 @@ export function routeForm(
       credentialBlock.className = 'route-key';
       credentialBlock.append(secretField, missing);
       credentials.append(credentialBlock);
-      node.append(el('small', 'Select the provider API key above.'));
     }
     const update = () => {
       const matching = state.secrets.filter((s) => !isStructuredSecret(s));
@@ -643,6 +647,8 @@ export function routeForm(
       (preset || needsAccount ? advanced : form).append(headerControls);
     }
   }
+  advanced.append(field('Upstream request ID header (optional)', requestID), websocket[0]);
+  if (route) advanced.append(enabledLabel);
   advanced.append(el('h3', 'Preview'), preview);
   form.append(advanced);
   let clientConfigYAML: HTMLTextAreaElement | undefined;
@@ -694,7 +700,7 @@ export function routeForm(
       field(
         'Provider YAML (optional)',
         clientConfigYAML,
-        'Discovered automatically by authorized term-llm clients unless filtered by proxy.providers. Paste a full local term-llm provider block and click Import pasted term-llm YAML to pre-fill name, upstream URL and client config.',
+        'Paste a term-llm provider block and import it to fill in the name, URL and client config.',
       ),
       importNotice,
       actions(importButton),
@@ -849,6 +855,7 @@ export function routeForm(
         : { header: header.value, prefix: prefix.value },
       set_headers: rulesMode ? {} : setHeaders,
       request_id_header: requestID.value || undefined,
+      ...(setsModel ? { model: model.value.trim() || undefined } : {}),
       ...(rulesMode
         ? {
             rules: ruleRows.map((row) => ({
@@ -952,7 +959,7 @@ function allowField(input: HTMLTextAreaElement): HTMLElement {
   return field(
     'Allowed requests',
     input,
-    'One rule per line. METHOD /prefix matches a literal path prefix, without a segment boundary. METHOD =/path matches only that exact path. METHOD /prefix/* matches only paths below the prefix; GET /* allows GET on any path. Leave empty for no allowlist.',
+    'One per line: METHOD /prefix, METHOD =/exact or METHOD /below/*. Empty allows everything.',
   );
 }
 

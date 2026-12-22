@@ -14,6 +14,7 @@ const base: ProxyAdminRoute = {
   caller_auth: { header: 'Authorization', prefix: 'Bearer ' },
   set_headers: { Authorization: { secret: 'venice-key', prefix: 'Bearer ' } },
   billing: 'pay_as_you_go',
+  usage: 'auto',
 };
 
 function state(secrets: string[] = []): ProxyState {
@@ -68,9 +69,28 @@ it('marks a missing key and describes literal headers, accounts and unset billin
     }),
   ).toMatchObject({
     'Upstream auth': 'Public value in X-ProjectNot a secret; stored in the routeAccount home-chat',
-    Billing: 'Not specified',
+    Billing: 'Not specifiedNo prices: billing is not set.',
   });
   expect(facts({ ...base, set_headers: {} })['Upstream auth']).toBe('None');
+});
+
+it.each([
+  {
+    billing: 'pay_as_you_go',
+    usage: 'off',
+    want: 'Pay as you goNo prices: usage measurement is off.',
+  },
+  { billing: 'plan', usage: undefined, want: 'SubscriptionNo prices: usage measurement is off.' },
+  { billing: 'unspecified', usage: 'auto', want: 'Not specifiedNo prices: billing is not set.' },
+  { billing: 'unspecified', usage: 'off', want: 'Not specified' },
+  { billing: 'local', usage: 'off', want: 'Local' },
+] as const)('explains missing prices for $billing with usage $usage', ({ want, ...settings }) => {
+  expect(facts({ ...base, ...settings }).Billing).toBe(want);
+});
+
+it('shows the model only when the proxy sets it', () => {
+  expect(facts(base)).not.toHaveProperty('Model');
+  expect(facts({ ...base, model: 'jev-1.16.0' }).Model).toBe('jev-1.16.0used for every client');
 });
 
 it('never echoes credentials, queries or malformed upstreams', () => {

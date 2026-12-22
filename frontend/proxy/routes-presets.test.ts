@@ -653,11 +653,19 @@ it('keeps billing choices concise and technical guidance and preview in closed A
     'Subscription',
     'Local',
   ]);
-  const advanced = getByLabelText(form, 'Usage measurement').closest('details')!;
+  // The two settings that decide pricing sit together, outside Advanced.
+  const usage = getByLabelText(form, 'Usage measurement');
+  expect(usage.closest('.route-form-grid')).toBe(billing.closest('.route-form-grid'));
+  expect(usage.closest('details')).toBeNull();
+  const spending = form.querySelector('.route-form-spending-note');
+  expect(spending).toHaveTextContent('');
+  fireEvent.change(billing, { target: { value: 'pay_as_you_go' } });
+  expect(spending).toHaveTextContent('No prices: usage measurement is off.');
+  fireEvent.change(usage, { target: { value: 'auto' } });
+  expect(spending).toHaveTextContent('');
+  const advanced = getByLabelText(form, 'Allowed requests').closest('details')!;
   expect(advanced.querySelector('summary')).toHaveTextContent(/^Advanced$/);
   expect(advanced.open).toBe(false);
-  expect(advanced.textContent).toContain('Names use letters');
-  expect(advanced.textContent).toContain('does not change provider charges');
   expect(advanced.contains(form.querySelector('.preview'))).toBe(true);
   expect(form.querySelector('.route-form-grid small')).toBeNull();
   advanced.open = true;

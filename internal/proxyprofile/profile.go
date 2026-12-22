@@ -40,6 +40,7 @@ type Profile struct {
 	Allow                                                 []string          // Method and path entries for scoped routes.
 	ClassifyProvider                                      string            // Built-in classifier selector; bound by the typed client binder.
 	EmbedProvider                                         string            // Provider type for embeddings routes selected by name.
+	ModelPath                                             string            // POST path whose JSON body names a model the proxy may set.
 	Provider                                              providerspec.Type
 	WebSocket                                             bool
 	Bindings                                              []Binding
@@ -162,12 +163,12 @@ func All() []Profile {
 		{
 			ID: "typesafe", Family: "classification", Label: "TypeSafe", ClassifyProvider: "typesafe",
 			Upstream: "https://api.typesafe.ai", Header: "Authorization", Prefix: "Bearer ", Billing: "pay_as_you_go",
-			Allow: []string{"POST =/v1/systemone", "GET =/v1/models"},
+			Allow: []string{"POST =/v1/systemone", "GET =/v1/models"}, ModelPath: "/v1/systemone",
 		},
 		{
 			ID: "openai-decisions", Family: "classification", Label: "OpenAI Decisions", ClassifyProvider: "openai",
 			Upstream: "https://api.openai.com/v1", Header: "Authorization", Prefix: "Bearer ", Billing: "unspecified",
-			Allow: []string{"POST =/decisions"},
+			Allow: []string{"POST =/decisions"}, ModelPath: "/decisions",
 		},
 		{
 			ID: "cloudflare-clef", Family: "classification", Label: "Cloudflare Clef", ClassifyProvider: "cloudflare",

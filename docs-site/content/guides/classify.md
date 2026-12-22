@@ -165,7 +165,7 @@ TypeSafe's [image support](https://docs.typesafe.ai/images) is experimental; `--
 term-llm classify --image photo.png --type noul --question "Is there a red square in the image?"
 ```
 
-Each image is sent once in the request's `assets` map under a random reference, and that reference is placed in the state: an image-only request's state is the reference itself (an array for several images), and text or JSON state becomes `{"state": <your state>, "images": [<references>]}`. Questions can refer to "the image" or to `images` by name. Requests with images also send the `TypeSafe-Danger-Zone-Images: true` header; requests without images are unchanged. TypeSafe accepts only PNG and JPEG, 280 to 1568 pixels per side, and does not resize; term-llm rejects other formats before sending, and the API rejects other dimensions. Jev 1.13 (`jev-latest`) and Jev 1.14 (`jev-preview`) both accept images.
+Each image is sent once in the request's `assets` map under a random reference, and that reference is placed in the state: an image-only request's state is the reference itself (an array for several images), and text or JSON state becomes `{"state": <your state>, "images": [<references>]}`. Questions can refer to "the image" or to `images` by name. Requests with images also send the `TypeSafe-Danger-Zone-Images: true` header; requests without images are unchanged. TypeSafe accepts only PNG and JPEG, 280 to 1568 pixels per side, and does not resize; term-llm rejects other formats before sending, and the API rejects other dimensions. Jev 1.13, 1.14 and 1.16 accept images.
 
 ### Self-hosted System One endpoints
 

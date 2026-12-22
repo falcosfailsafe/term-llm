@@ -2,6 +2,7 @@ package providercheck
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -119,7 +120,7 @@ func prepareClassifyOp(op preparedOp, p Probe) (preparedOp, string) {
 	if msg != "" {
 		return preparedOp{}, msg
 	}
-	req, err := buildClassifyRequest(p.profile, text)
+	req, err := buildClassifyRequest(p.profile, p.model, text)
 	if err != nil {
 		return preparedOp{}, "Could not build the test request"
 	}
@@ -174,8 +175,8 @@ func hasDisallowedControl(s string, allowNewlines bool) bool {
 	return false
 }
 
-func buildClassifyRequest(profile, text string) (classify.Request, error) {
-	model, ok := classifyModelForProfile(profile)
+func buildClassifyRequest(profile, model, text string) (classify.Request, error) {
+	fallback, ok := classifyModelForProfile(profile)
 	if !ok {
 		return classify.Request{}, fmt.Errorf("unsupported classifier profile")
 	}
@@ -184,7 +185,7 @@ func buildClassifyRequest(profile, text string) (classify.Request, error) {
 		return classify.Request{}, err
 	}
 	return classify.Request{
-		Model: model,
+		Model: cmp.Or(model, fallback),
 		State: state,
 		Questions: map[string]classify.Question{
 			classifyQuestionID: {

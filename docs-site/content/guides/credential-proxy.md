@@ -841,7 +841,9 @@ Use the route URL without duplicating the vendor version prefix. Client headers:
 
 Query-key auth is unsupported. Claude, personal Antigravity and Grok CLI gateway
 paths have fixture evidence; Cursor and Vibe remain gated. Version/session headers come
-from clients. Advanced route fields enable `websocket: true` and `usage: auto`.
+from clients. In a route's edit form, set **Usage measurement** to **Automatic**
+(`usage: auto`), beside **Billing**. **Advanced** has WebSocket forwarding
+(`websocket: true`).
 WebSockets require HTTP/1.1 and have a one-hour cap; revocation closes live use.
 For Responses WebSockets, **Requests** gets one row per observed response turn,
 usually as soon as the upstream terminal event arrives. A reused connection
@@ -998,15 +1000,26 @@ the Classification default. Built-in names are reserved. For the suggested names
 
 New TypeSafe routes default to **Pay as you go** and **Automatic** usage
 measurement. On an existing route to `https://api.typesafe.ai`, change those
-settings in place if they still show **Not specified** and **Off**. The route's
+settings in place under **Connection → Edit** if they still show **Not
+specified** and **Off**. The route's
 key and client approvals stay the same. The proxy estimates new System One
 requests from the response's model and token counts. Its bundled
-[TypeSafe list rate](https://docs.typesafe.ai/models) for `jev-1.13.0` and
-`jev-1.14.0` is US$0.042 per million input tokens, with free output (verified
-2026-11-22). TypeSafe's model API does not publish prices. If the rate changes,
+[TypeSafe list rate](https://docs.typesafe.ai/models) for `jev-1.13.0`,
+`jev-1.14.0` and `jev-1.16.0` is US$0.042 per million input tokens, with free
+output. For `jev-1.16.0`, it uses the introductory US$0.021 for requests before
+2027-01-01 UTC (verified 2026-12-22). TypeSafe's model API does not publish prices. If the rate changes,
 use a Home price card for the route name and exact model ID (empty tier) to
 override it for future requests. The proxy does not scrape the docs or reprice
 past requests.
+
+To choose the model centrally on a TypeSafe or OpenAI Decisions route, set
+**Model** under **Connection → Edit** (`model: jev-1.16.0` on the route in YAML).
+The proxy then replaces the model in every classification request, or adds it if
+the client omits one. Clients need no change or upgrade, and keep their
+approvals. Leave it blank to let each client choose. Bodies must be uncompressed
+JSON of at most 16 MiB; the proxy refuses any it cannot edit. Raw payload capture
+shows the edited request. Clef names its model in the URL path, so choose it on
+the client.
 
 For Clef, enter the full upstream Workers AI run root
 (`https://api.cloudflare.com/client/v4/accounts/<account-id>/ai/run`), or an AI
@@ -1019,8 +1032,8 @@ For a new client configuration, set the proxy URL and token and omit
 `proxy.providers` allowlist, keep it and add the exact proxy provider name
 (for example, `jev-work`). Classifier grants don't bind chat providers.
 To keep a classifier direct, list its proxy ID in `proxy.direct` (for example,
-`openai-decisions`, not `openai`). Local model, timeout, and image-format
-settings still apply.
+`openai-decisions`, not `openai`). Local timeout and image-format settings still
+apply, as does the local model unless the route sets one.
 
 To choose a default centrally, set **Client defaults → Classification** (or
 `defaults.classify` in the proxy YAML). This is opt-in and doesn't change the
@@ -1600,7 +1613,8 @@ unprofiled provider defaults to `inference`.
 Enabled defaults true. `stored: <name>` references an existing same-name secret.
 HTTP upstreams need explicit `allow_insecure_http: true`. Prefixes must be canonical,
 non-overlapping, non-root and end with `/`; admin/asset/health paths are reserved.
-There is no interpolation, command execution or body rewriting.
+There is no interpolation or command execution. Request bodies are forwarded
+unchanged unless a classification route sets `model`.
 
 On non-relay routes, omitting `allow` can grant all methods and relative paths under the
 upstream base, potentially including management APIs. Use narrow credentials.

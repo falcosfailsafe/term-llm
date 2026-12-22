@@ -479,7 +479,7 @@ describe('provider presets', () => {
     const { root } = setup(state({ presets, routes: [route] }));
     await openConnection(root, 'Example');
     await click(root, 'Edit Example');
-    expect(root.querySelector('.route-form label')?.textContent).toBe('Name');
+    expect(queryByLabelText(root.querySelector<HTMLElement>('.route-form')!, 'Name')).toBeNull();
     expect(root.querySelector('.route-form')?.textContent).not.toContain(
       'Editable API-key defaults',
     );

@@ -42,7 +42,7 @@ func routeHealthFingerprint(r activeRoute, secrets map[string]material) string {
 		}
 		specs = append(specs, providerhealth.DestinationSpec{PathPrefix: d.pathPrefix, Upstream: d.Upstream, TargetURL: targetURL, Allow: d.Allow, SetHeaders: rules, Headers: d.headers})
 	}
-	return providerhealth.RouteFingerprint(providerhealth.RouteFingerprintInput{Provider: r.Provider, Profile: r.Profile, Account: r.Account, Redirects: r.Redirects, WebSocket: r.WebSocket, Allow: r.Allow, ClientValues: r.ClientValues, Destinations: specs})
+	return providerhealth.RouteFingerprint(providerhealth.RouteFingerprintInput{Provider: r.Provider, Profile: r.Profile, Account: r.Account, Redirects: r.Redirects, Model: r.Model, WebSocket: r.WebSocket, Allow: r.Allow, ClientValues: r.ClientValues, Destinations: specs})
 }
 
 func accountHealthIdentity(a accountRecord) string {

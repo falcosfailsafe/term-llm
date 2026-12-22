@@ -44,6 +44,7 @@ type Route struct {
 	Profile            string                `json:"profile,omitempty" yaml:"profile,omitempty"`
 	LocalPrefix        string                `json:"local_prefix" yaml:"local_prefix"`
 	Upstream           string                `json:"upstream" yaml:"upstream"`
+	Model              string                `json:"model,omitempty" yaml:"model,omitempty"` // Replaces or fills in the model clients send.
 	Enabled            bool                  `json:"enabled" yaml:"enabled"`
 	AllowHTTP          bool                  `json:"allow_insecure_http" yaml:"allow_insecure_http,omitempty"`
 	CallerAuth         Auth                  `json:"caller_auth" yaml:"caller_auth"`
